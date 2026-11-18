@@ -4,7 +4,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', 
 const DPI = 300;
 const $ = (id) => document.getElementById(id);
 const drop = $('drop'), hint = $('hint'), area = $('previewArea');
-let busy = false, results = [], urls = [];
+let busy = false;
+// Every upload on the board. result is filled in once it has been converted.
+let items = [];          // { path, name, url, src:{w,h,size}, result, failed, el }
+const results = () => items.filter((it) => it.result).map((it) => it.result);
 
 const notes = {
   a4: 'Scaled as large as fits on A4 at 300 DPI (max 2480 × 3508 px). Same shape as your image, no border.',
@@ -12,17 +15,43 @@ const notes = {
   original: 'Keeps exactly the same pixels as your image, tagged as 300 DPI.',
 };
 const updateNote = () => { $('sizeNote').textContent = notes[$('pageMode').value]; };
-$('pageMode').addEventListener('change', updateNote);
+$('pageMode').addEventListener('change', () => { updateNote(); refreshUi(); });
 updateNote();
 
 const setProgress = (fraction) => { $('barFill').style.width = `${Math.round(Math.min(1, fraction) * 100)}%`; };
-function showResultsUi(show) {
-  ['ready', 'dlPng', 'dlJpg', 'saveBtn', 'tools', 'info'].forEach((id) => $(id).classList.toggle('show', show));
-  if (!show) {
-    ['sizePanel', 'dimPanel', 'applyRow'].forEach((id) => $(id).classList.remove('show'));
-    ['sizeToggle', 'dimToggle'].forEach((id) => $(id).classList.remove('on'));
-  }
+
+// ================= HUD FRAME (drawn to fit the board) =================
+function drawFrame() {
+  const svg = $('frame'), w = drop.clientWidth, h = drop.clientHeight;
+  if (!w || !h) return;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const c = 26, nW = Math.min(300, w * 0.42), nD = 14, cx = w / 2;
+  const outer = [
+    [c, 0], [cx - nW / 2, 0], [cx - nW / 2 + nD, nD], [cx + nW / 2 - nD, nD], [cx + nW / 2, 0], [w - c, 0], [w, c],
+    [w, h * 0.3], [w - 10, h * 0.3 + 10], [w - 10, h * 0.7 - 10], [w, h * 0.7],
+    [w, h - c], [w - c, h], [cx + nW / 2, h], [cx + nW / 2 - nD, h - nD], [cx - nW / 2 + nD, h - nD], [cx - nW / 2, h], [c, h], [0, h - c],
+    [0, h * 0.7], [10, h * 0.7 - 10], [10, h * 0.3 + 10], [0, h * 0.3], [0, c],
+  ].map((p) => p.join(',')).join(' ');
+  const plus = (x, y) => `<path d="M${x - 8} ${y}h16M${x} ${y - 8}v16" stroke="#ff3d9a" stroke-width="2" filter="url(#gp)"/>`;
+  const seg = (x1, y1, x2, y2, col) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="4" stroke-linecap="round" filter="url(#gg)"/>`;
+  const hatch = (x, y) => Array.from({ length: 5 }, (_, i) => `<line x1="${x + i * 9}" y1="${y + 7}" x2="${x + i * 9 + 6}" y2="${y}" stroke="#6f8bb0" stroke-width="2"/>`).join('');
+  svg.innerHTML = `
+    <defs>
+      <filter id="gc" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="gg" x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="gp" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <polygon points="${outer}" fill="none" stroke="#3ee6ff" stroke-width="2.2" filter="url(#gc)"/>
+    <polygon points="${outer}" fill="none" stroke="rgba(62,230,255,.25)" stroke-width="1" transform="translate(${w * 0.006},${h * 0.006}) scale(${1 - 0.012})"/>
+    ${seg(cx - nW * 0.22, nD - 1, cx + nW * 0.22, nD - 1, '#3dffa8')}
+    ${seg(cx - nW * 0.22, h - nD + 1, cx + nW * 0.22, h - nD + 1, '#3dffa8')}
+    ${seg(4, h * 0.42, 4, h * 0.58, '#3dffa8')} ${seg(w - 4, h * 0.42, w - 4, h * 0.58, '#3dffa8')}
+    ${hatch(cx - nW / 2 + 22, 3)} ${hatch(cx + nW / 2 - 66, 3)}
+    ${hatch(cx - nW / 2 + 22, h - 10)} ${hatch(cx + nW / 2 - 66, h - 10)}
+    ${plus(58, 56)} ${plus(w - 58, 56)} ${plus(58, h - 56)} ${plus(w - 58, h - 56)}`;
 }
+new ResizeObserver(drawFrame).observe(drop);
+drawFrame();
 
 // ---- PNG helpers: add a pHYs chunk so the file is tagged 300 DPI ----------
 const CRC_TABLE = (() => {
@@ -78,20 +107,49 @@ function setJpegDpi(jpg, dpi) {
 const canvasToBytes = (canvas, type, q) =>
   new Promise((res, rej) => canvas.toBlob(async (b) => (b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('Could not encode image'))), type, q));
 
-// ---- Convert one image: image -> PDF -> 300 DPI render -> bin the PDF ----------
-async function convertOne(filePath, pageMode, onStep) {
-  let pdfPath = null;
-  try {
-    const { name, bytes } = await window.api.readFile(filePath);
+// ================= OPENING ANY IMAGE TYPE =================
+// Returns a canvas holding the image (phone-photo rotation applied) plus the original file size.
+async function loadImage(filePath) {
+  const { name, bytes } = await window.api.readFile(filePath);
+  const special = await window.api.specialKind(filePath);
+  const c = document.createElement('canvas');
+  if (special) {
+    let px;
+    try { px = await window.api.decodeSpecial(filePath); }
+    catch (e) { throw new Error(`"${name}" couldn't be opened`); }
+    c.width = px.width; c.height = px.height;
+    const data = new Uint8ClampedArray(px.data.buffer, px.data.byteOffset, px.width * px.height * 4);
+    c.getContext('2d').putImageData(new ImageData(data, px.width, px.height), 0, 0);
+  } else if (/\.svgz?$/i.test(name)) {
+    // Vector image: draw it big so the 300 DPI version is sharp.
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const w0 = img.naturalWidth || 1000, h0 = img.naturalHeight || 1000;
+      const s = 3000 / Math.max(w0, h0);
+      c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    } catch { throw new Error(`"${name}" couldn't be opened`); }
+    finally { URL.revokeObjectURL(url); }
+  } else {
     let bmp;
     try { bmp = await createImageBitmap(new Blob([bytes]), { imageOrientation: 'from-image' }); }
-    catch { throw new Error(`"${name}" couldn't be read as an image`); }
-    const c = document.createElement('canvas');
+    catch { throw new Error(`"${name}" couldn't be opened as an image`); }
     c.width = bmp.width; c.height = bmp.height;
-    const src = { w: bmp.width, h: bmp.height, size: bytes.length };   // the original upload
     c.getContext('2d').drawImage(bmp, 0, 0);
     bmp.close();
-    const mime = /\.jpe?g$/i.test(name) ? 'image/jpeg' : 'image/png';
+  }
+  return { name, canvas: c, size: bytes.length };
+}
+
+// ================= CONVERT ONE: image -> PDF -> 300 DPI render -> bin the PDF =================
+async function convertOne(it, pageMode, onStep) {
+  let pdfPath = null;
+  try {
+    const { name, canvas: c, size } = await loadImage(it.path);
+    const src = { w: c.width, h: c.height, size };
+    const mime = /\.(jpe?g|jfif|jpe|pjpeg|pjp)$/i.test(name) ? 'image/jpeg' : 'image/png';
     const imgBytes = await canvasToBytes(c, mime, 0.95);
     onStep();
 
@@ -108,7 +166,7 @@ async function convertOne(filePath, pageMode, onStep) {
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
     await page.render({ canvasContext: ctx, viewport }).promise;
     await pdf.destroy();
-    // Kept in memory only - nothing is written to disk until a download button is clicked.
+    // Kept in memory only - nothing is written to disk until Download or Save image is clicked.
     const png = setPngDpi(await canvasToBytes(out, 'image/png'), DPI);
     const jpg = setJpegDpi(await canvasToBytes(out, 'image/jpeg', 0.95), DPI);
     onStep();
@@ -118,102 +176,207 @@ async function convertOne(filePath, pageMode, onStep) {
     onStep();
     const w = out.width, h = out.height;
     out.width = out.height = 0;
-    return { base: name.replace(/\.[^.]+$/, '') + '_300dpi', origPng: png, origJpg: jpg, png, jpg, w, h, ow: w, oh: h, src };
+    return { base: name.replace(/\.[^.]+$/, '') + '_300dpi', origPng: png, origJpg: jpg, png, jpg, w, h, ow: w, oh: h, src, pageMode };
   } finally {
     if (pdfPath) { try { await window.api.recycle(pdfPath); } catch {} }
   }
 }
 
-async function processFiles(paths) {
+// ================= BOARD (uploads) =================
+async function addFiles(paths) {
   if (busy || !paths || !paths.length) return;
-  busy = true;
-  $('clearBtn').classList.add('show');
-  ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
-  results = [];
-  showResultsUi(false);
-  $('err').style.display = 'none'; $('err').textContent = '';
+  const known = new Set(items.map((it) => it.path));
+  const fresh = paths.filter((p) => p && !known.has(p));
+  if (!fresh.length) return;
+  for (const p of fresh) items.push({ path: p, name: p.split(/[\\/]/).pop(), url: null, src: null, result: null, failed: null });
   setProgress(0);
+  $('err').style.display = 'none';
+  renderBoard();
+  refreshUi();
+  // Load previews (and original size info) without converting anything.
+  for (const it of items.filter((x) => fresh.includes(x.path))) {
+    try {
+      const { canvas, size } = await loadImage(it.path);
+      it.src = { w: canvas.width, h: canvas.height, size };
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      it.url = URL.createObjectURL(blob);
+      canvas.width = canvas.height = 0;
+    } catch (e) {
+      it.failed = e.message || String(e);
+    }
+    updateItemView(it);
+  }
+  refreshUi();
+}
 
-  // Previews
-  urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
-  hint.hidden = true;
+function renderBoard() {
   area.innerHTML = '';
-  const thumbs = [];
-  if (paths.length === 1) {
-    const img = document.createElement('img');
-    img.className = 'single';
-    area.appendChild(img);
-    thumbs.push({ img, box: null });
+  hint.hidden = items.length > 0;
+  $('clearBtn').classList.toggle('show', items.length > 0);
+  if (!items.length) return;
+  if (items.length === 1) {
+    const it = items[0];
+    const stage = document.createElement('div');
+    stage.className = 'stage';
+    stage.innerHTML = `<div class="edge"></div><div class="ruler t"></div><div class="ruler b"></div><div class="ruler l"></div><div class="ruler r"></div>
+      <div class="tframe"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>
+      <img alt=""><div class="cross"></div><div class="tag tr"></div><div class="tag br">Preview active<span class="bars"></span></div>`;
+    area.appendChild(stage);
+    it.el = stage;
   } else {
     const grid = document.createElement('div');
     grid.className = 'grid';
+    for (const it of items) {
+      const box = document.createElement('div');
+      box.className = 'thumb';
+      box.innerHTML = '<img alt=""><div class="st"></div><div class="dims"></div>';
+      grid.appendChild(box);
+      it.el = box;
+    }
     area.appendChild(grid);
-    for (let i = 0; i < paths.length; i++) {
-      const box = document.createElement('div'); box.className = 'thumb';
-      const img = document.createElement('img'); box.appendChild(img); grid.appendChild(box);
-      thumbs.push({ img, box });
-    }
   }
-  paths.forEach(async (p, i) => {
-    try {
-      const { bytes } = await window.api.readFile(p);
-      const u = URL.createObjectURL(new Blob([bytes])); urls.push(u); thumbs[i].img.src = u;
-    } catch {}
-  });
-
-  const pageMode = $('pageMode').value;
-  const total = paths.length * 4;
-  let done = 0;
-  const errors = [];
-  for (let i = 0; i < paths.length; i++) {
-    const startDone = done;
-    try {
-      results.push(await convertOne(paths[i], pageMode, () => setProgress(++done / total)));
-      if (thumbs[i].box) thumbs[i].box.classList.add('done');
-    } catch (e) {
-      errors.push(e.message || String(e));
-      if (thumbs[i].box) thumbs[i].box.classList.add('fail');
-      done = startDone + 4; setProgress(done / total);
-    }
-  }
-  setProgress(1);
-
-  if (errors.length) { $('err').textContent = errors.join(' · '); $('err').style.display = 'block'; }
-  if (results.length) {
-    $('ready').textContent = results.length === 1 ? 'Your 300 DPI file is ready' : `Your ${results.length} 300 DPI files are ready`;
-    showResultsUi(true);
-    updateInfo();
-  }
-  busy = false;
+  items.forEach(updateItemView);
 }
 
-// ---- UI wiring --------------------------------------------------------------
-drop.addEventListener('click', async () => { if (!busy) processFiles(await window.api.pickImages()); });
+function updateItemView(it) {
+  if (!it.el) return;
+  const img = it.el.querySelector('img');
+  if (it.url && img.src !== it.url) img.src = it.url;
+  if (it.el.classList.contains('stage')) {
+    const tag = it.el.querySelector('.tag.tr');
+    if (it.failed) { tag.className = 'tag tr'; tag.textContent = 'Could not open'; }
+    else if (it.result) { tag.className = 'tag tr ok'; tag.innerHTML = `300 DPI ready<br>${it.result.w} × ${it.result.h} px`; }
+    else if (it.src) { tag.className = 'tag tr'; tag.innerHTML = `Uploaded<br>${it.src.w} × ${it.src.h} px`; }
+  } else {
+    it.el.classList.toggle('done', !!it.result);
+    it.el.classList.toggle('fail', !!it.failed);
+    it.el.querySelector('.st').textContent = it.failed ? '✕' : it.result ? '✓' : '';
+    const d = it.failed ? 'Could not open' : it.result ? `${it.result.w} × ${it.result.h}` : it.src ? `${it.src.w} × ${it.src.h}` : '';
+    it.el.querySelector('.dims').textContent = d;
+  }
+}
+
+// What still needs converting: never converted, or converted with a different page size.
+const pending = () => items.filter((it) => !it.failed && (!it.result || it.result.pageMode !== $('pageMode').value));
+
+function refreshUi() {
+  const res = results();
+  const bad = items.filter((it) => it.failed);
+  if (bad.length && !busy) { $('err').textContent = bad.map((it) => it.failed).join(' · '); $('err').style.display = 'block'; }
+  const needs = pending().length > 0;
+  $('convertWrap').classList.toggle('show', needs);
+  $('convertBtn').textContent = items.length > 1 ? `Convert ${pending().length} to 300 DPI` : 'Convert to 300 DPI';
+  const done = res.length > 0 && !needs;
+  ['ready', 'tools', 'info', 'formats', 'dlWrap', 'saveWrap'].forEach((id) => $(id).classList.toggle('show', done));
+  if (!done) {
+    ['sizePanel', 'dimPanel', 'applyRow'].forEach((id) => $(id).classList.remove('show'));
+    ['sizeToggle', 'dimToggle'].forEach((id) => $(id).classList.remove('on'));
+  } else {
+    $('readyText').textContent = res.length === 1 ? 'Your 300 DPI file is ready' : `Your ${res.length} 300 DPI files are ready`;
+    updateInfo();
+  }
+}
+
+async function convertAll() {
+  if (busy) return;
+  const todo = pending();
+  if (!todo.length) return;
+  busy = true;
+  $('convertBtn').disabled = true;
+  $('err').style.display = 'none'; $('err').textContent = '';
+  ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
+  const pageMode = $('pageMode').value;
+  const total = todo.length * 4;
+  let done = 0;
+  const errors = [];
+  setProgress(0);
+  for (const it of todo) {
+    const start = done;
+    try {
+      it.result = await convertOne(it, pageMode, () => setProgress(++done / total));
+    } catch (e) {
+      it.failed = e.message || String(e);
+      errors.push(it.failed);
+      done = start + 4; setProgress(done / total);
+    }
+    updateItemView(it);
+  }
+  setProgress(1);
+  if (errors.length) { $('err').textContent = errors.join(' · '); $('err').style.display = 'block'; }
+  $('convertBtn').disabled = false;
+  busy = false;
+  refreshUi();
+}
+$('convertBtn').addEventListener('click', convertAll);
+
+// ---- upload wiring ----
+drop.addEventListener('click', async (e) => {
+  if (e.target.closest('#clearBtn') || busy) return;
+  addFiles(await window.api.pickImages());
+});
 ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', (e) => {
-  const paths = [...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter(Boolean);
-  processFiles(paths);
+  addFiles([...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter(Boolean));
 });
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => e.preventDefault());
 
-async function download(kind) {
-  if (!results.length) return;
-  await window.api.download(results.map((r) => ({ fileName: `${r.base}.${kind}`, bytes: r[kind] })));
-}
-$('dlPng').addEventListener('click', () => download('png'));
-$('dlJpg').addEventListener('click', () => download('jpg'));
+// ================= CLEAR UPLOADS =================
+$('clearBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (busy) return;
+  items.forEach((it) => it.url && URL.revokeObjectURL(it.url));
+  items = [];
+  setProgress(0);
+  $('err').style.display = 'none'; $('err').textContent = '';
+  ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
+  renderBoard();
+  refreshUi();
+});
 
-// Save image: you pick the folder (it remembers the last one) and PNG or JPG.
+// ================= DOWNLOAD / SAVE in the ticked formats =================
+const chosenKinds = () => ['png', 'jpg', 'pdf'].filter((k) => $('fmt' + k[0].toUpperCase() + k.slice(1)).checked);
+async function bytesFor(r, kind) {
+  if (kind === 'pdf') return await window.api.makeOutPdf({ jpg: r.jpg, w: r.w, h: r.h, title: r.base });
+  return r[kind];
+}
+function flash(btn, text) {
+  const span = btn.querySelector('span'), label = span.textContent;
+  span.textContent = text;
+  setTimeout(() => { span.textContent = label; }, 2000);
+}
+function needKind() {
+  const kinds = chosenKinds();
+  if (!kinds.length) { $('err').textContent = 'Tick at least one format: .PNG, .JPG or .PDF'; $('err').style.display = 'block'; }
+  else $('err').style.display = 'none';
+  return kinds;
+}
+
+$('dlBtn').addEventListener('click', async () => {
+  const res = results(), kinds = needKind();
+  if (busy || !res.length || !kinds.length) return;
+  busy = true;
+  try {
+    const files = [];
+    for (const r of res) for (const k of kinds) files.push({ fileName: `${r.base}.${k}`, bytes: await bytesFor(r, k) });
+    await window.api.download(files);
+    flash($('dlBtn'), files.length === 1 ? '✓ Downloaded' : `✓ ${files.length} files downloaded`);
+  } finally { busy = false; }
+});
+
 $('saveBtn').addEventListener('click', async () => {
-  if (busy || !results.length) return;
-  const choice = await window.api.saveChoose(results.map((r) => r.base));
-  if (!choice) return;
-  await window.api.saveWrite(results.map((r, i) => ({ filePath: choice.files[i], bytes: r[choice.kind] })));
-  const btn = $('saveBtn'), label = btn.textContent;
-  btn.textContent = results.length === 1 ? '✓ Saved' : `✓ ${results.length} images saved`;
-  setTimeout(() => { btn.textContent = label; }, 2000);
+  const res = results(), kinds = needKind();
+  if (busy || !res.length || !kinds.length) return;
+  busy = true;
+  try {
+    const plan = await window.api.saveChoose({ names: res.map((r) => r.base), kinds });
+    if (!plan) return;
+    const items2 = [];
+    for (const p of plan) items2.push({ filePath: p.filePath, bytes: await bytesFor(res[p.i], p.kind) });
+    await window.api.saveWrite(items2);
+    flash($('saveBtn'), items2.length === 1 ? '✓ Saved' : `✓ ${items2.length} files saved`);
+  } finally { busy = false; }
 });
 
 // ================= REDUCE FILE SIZE / DIMENSIONS =================
@@ -222,17 +385,19 @@ const MIN_JPG_Q = 0.6;               // lowest JPG quality before we start shrin
 const fmtMB = (b) => (b >= MB ? (b / MB).toFixed(2) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
 
 function updateInfo() {
-  if (!results.length) { $('info').textContent = ''; return; }
-  const sum = (k) => results.reduce((a, r) => a + r[k].length, 0);
-  if (results.length === 1) {
-    const r = results[0];
-    $('info').innerHTML = `<b>Original:</b> ${r.src.w} × ${r.src.h} px · ${fmtMB(r.src.size)}<br>` +
-      `<b>300 DPI:</b> ${r.w} × ${r.h} px<br>PNG ${fmtMB(r.png.length)} · JPG ${fmtMB(r.jpg.length)}`;
+  const res = results();
+  if (!res.length) { $('info').textContent = ''; return; }
+  const sum = (k) => res.reduce((a, r) => a + r[k].length, 0);
+  if (res.length === 1) {
+    const r = res[0];
+    const pngLine = r.pngDims ? `<br><span class="s">PNG ${r.pngDims[0]} × ${r.pngDims[1]} px</span>` : '';
+    $('info').innerHTML = `<span class="o">Original:</span> ${r.src.w} × ${r.src.h} px · ${fmtMB(r.src.size)}<br>` +
+      `<span class="n">300 DPI:</span> ${r.w} × ${r.h} px${pngLine}<br><span class="s">PNG ${fmtMB(r.png.length)} · JPG ${fmtMB(r.jpg.length)}</span>`;
     $('dimW').placeholder = `Width (${r.w})`; $('dimH').placeholder = `Height (${r.h})`;
   } else {
-    const srcTotal = results.reduce((a, r) => a + r.src.size, 0);
-    $('info').innerHTML = `<b>Originals:</b> ${results.length} files · ${fmtMB(srcTotal)} in total<br>` +
-      `<b>300 DPI:</b> PNG ${fmtMB(sum('png'))} · JPG ${fmtMB(sum('jpg'))} in total`;
+    const srcTotal = res.reduce((a, r) => a + r.src.size, 0);
+    $('info').innerHTML = `<span class="o">Originals:</span> ${res.length} files · ${fmtMB(srcTotal)} in total<br>` +
+      `<span class="n">300 DPI:</span> <span class="s">PNG ${fmtMB(sum('png'))} · JPG ${fmtMB(sum('jpg'))}</span> in total`;
     $('dimW').placeholder = 'Width'; $('dimH').placeholder = 'Height';
   }
 }
@@ -248,8 +413,8 @@ $('dimToggle').addEventListener('click', () => togglePanel('dimToggle', 'dimPane
 
 // With one image and "Keep proportions" on, typing one side fills in the other.
 function autoFill(from) {
-  if (!$('lockAspect').checked || results.length !== 1) return;
-  const r = results[0], v = parseInt($(from).value, 10);
+  if (!$('lockAspect').checked || results().length !== 1) return;
+  const r = results()[0], v = parseInt($(from).value, 10);
   if (!v) return;
   if (from === 'dimW') $('dimH').value = Math.max(1, Math.round((v * r.oh) / r.ow));
   else $('dimW').value = Math.max(1, Math.round((v * r.ow) / r.oh));
@@ -330,7 +495,8 @@ async function fitJpg(bmp, w, h, target) {
 }
 
 async function applyAdjust() {
-  if (busy || !results.length) return;
+  const res = results();
+  if (busy || !res.length) return;
   busy = true;
   const sizeOn = $('sizePanel').classList.contains('show');
   const mb = parseFloat($('targetMb').value);
@@ -339,11 +505,11 @@ async function applyAdjust() {
   setProgress(0);
   let missed = 0;
   try {
-    for (let i = 0; i < results.length; i++) {
-      const r = results[i];
+    for (let i = 0; i < res.length; i++) {
+      const r = res[i];
       const [w, h] = targetDims(r);
       if (!target && w === r.ow && h === r.oh) {
-        r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh;
+        r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims;
       } else {
         const bmp = await createImageBitmap(new Blob([r.origPng]));
         const p = await fitPng(bmp, w, h, target);
@@ -355,17 +521,13 @@ async function applyAdjust() {
         r.w = j.w; r.h = j.h;
         if (p.w !== j.w) r.pngDims = [p.w, p.h]; else delete r.pngDims;
       }
-      setProgress((i + 1) / results.length);
+      setProgress((i + 1) / res.length);
     }
   } catch (e) {
     $('err').textContent = e.message || String(e); $('err').style.display = 'block';
   }
+  items.forEach(updateItemView);
   updateInfo();
-  const r0 = results[0];
-  if (results.length === 1 && r0.pngDims) {
-    $('info').innerHTML = `<b>Original:</b> ${r0.src.w} × ${r0.src.h} px · ${fmtMB(r0.src.size)}<br>` +
-      `<b>PNG:</b> ${r0.pngDims[0]} × ${r0.pngDims[1]} px · ${fmtMB(r0.png.length)}<br><b>JPG:</b> ${r0.w} × ${r0.h} px · ${fmtMB(r0.jpg.length)}`;
-  }
   if (missed) {
     $('err').textContent = 'That size is too small to reach — this is the smallest it can go.';
     $('err').style.display = 'block';
@@ -377,21 +539,8 @@ $('applyBtn').addEventListener('click', applyAdjust);
 $('resetBtn').addEventListener('click', () => {
   if (busy) return;
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
-  for (const r of results) { r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; }
+  for (const r of results()) { r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; }
   $('err').style.display = 'none';
+  items.forEach(updateItemView);
   updateInfo();
-});
-
-// ================= CLEAR UPLOADS =================
-$('clearBtn').addEventListener('click', () => {
-  if (busy) return;
-  results = [];
-  urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
-  area.innerHTML = '';
-  hint.hidden = false;
-  setProgress(0);
-  $('err').style.display = 'none'; $('err').textContent = '';
-  ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
-  showResultsUi(false);
-  $('clearBtn').classList.remove('show');
 });

@@ -11,6 +11,20 @@ const PAGE_SIZES = {
 
 let win;
 
+// Every image type Resolutionary can open. The first group is decoded by the
+// built-in browser engine; SPECIAL ones are decoded here in Node (decode-special).
+const IMAGE_EXTS = [
+  'jpg', 'jpeg', 'jpe', 'jfif', 'pjpeg', 'pjp', 'png', 'apng', 'gif', 'bmp', 'dib',
+  'webp', 'avif', 'ico', 'cur', 'svg', 'svgz',
+  'tif', 'tiff', 'heic', 'heif', 'hif', 'psd', 'tga', 'icb', 'vda', 'vst',
+];
+const SPECIAL = {
+  tif: 'tiff', tiff: 'tiff',
+  heic: 'heic', heif: 'heic', hif: 'heic',
+  psd: 'psd',
+  tga: 'tga', icb: 'tga', vda: 'tga', vst: 'tga',
+};
+
 // The PDF is only a temporary step, so it's written to the temp folder and then binned.
 function workDir() {
   const dir = path.join(app.getPath('temp'), 'Resolutionary');
@@ -27,11 +41,11 @@ function uniquePath(dir, base, ext) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 940,
-    height: 820,
-    minWidth: 720,
-    minHeight: 620,
-    backgroundColor: '#0f1724',
+    width: 1100,
+    height: 900,
+    minWidth: 900,
+    minHeight: 700,
+    backgroundColor: '#070d1a',
     title: 'Resolutionary',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
@@ -53,11 +67,53 @@ ipcMain.handle('pick-image', async () => {
     title: 'Choose images',
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'avif', 'ico'] },
+      { name: 'Images', extensions: IMAGE_EXTS },
+      { name: 'All files', extensions: ['*'] },
     ],
   });
   if (r.canceled || !r.filePaths.length) return [];
   return r.filePaths;
+});
+
+ipcMain.handle('special-kind', (_e, p) => SPECIAL[path.extname(p).slice(1).toLowerCase()] || null);
+
+// Decode formats Chromium can't open itself. Returns raw RGBA pixels.
+ipcMain.handle('decode-special', async (_e, p) => {
+  const kind = SPECIAL[path.extname(p).slice(1).toLowerCase()];
+  const buf = fs.readFileSync(p);
+  if (kind === 'tiff') {
+    const UTIF = require('utif2');
+    const ifds = UTIF.decode(buf);
+    const page = ifds.find((f) => f.width && f.height) || ifds[0];
+    UTIF.decodeImage(buf, page, ifds);
+    const rgba = UTIF.toRGBA8(page);
+    return { width: page.width, height: page.height, data: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.length) };
+  }
+  if (kind === 'heic') {
+    const decode = require('heic-decode');
+    const img = await decode({ buffer: buf });
+    return { width: img.width, height: img.height, data: new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.length) };
+  }
+  if (kind === 'psd') {
+    const agPsd = require('ag-psd');
+    // No real canvas in Node: give ag-psd plain pixel buffers instead.
+    agPsd.initializeCanvas(() => { throw new Error('canvas not available'); },
+      (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }));
+    const { readPsd } = agPsd;
+    const psd = readPsd(buf, { useImageData: true, skipLayerImageData: true, skipThumbnail: true });
+    if (!psd.imageData) throw new Error('This PSD has no flattened image saved inside it');
+    const d = psd.imageData;
+    return { width: d.width, height: d.height, data: new Uint8Array(d.data.buffer, d.data.byteOffset, d.data.length) };
+  }
+  if (kind === 'tga') {
+    const TGA = require('tga-js');
+    const t = new TGA();
+    t.load(new Uint8Array(buf));
+    const { width, height } = t.header;
+    const out = t.getImageData({ width, height, data: new Uint8ClampedArray(width * height * 4) });
+    return { width, height, data: new Uint8Array(out.data.buffer) };
+  }
+  throw new Error('Unsupported image type');
 });
 
 ipcMain.handle('read-file', async (_e, p) => {
@@ -110,6 +166,18 @@ ipcMain.handle('recycle', async (_e, p) => {
   return true;
 });
 
+// --- A 300 DPI PDF of the finished image (for the .pdf download option) ----
+ipcMain.handle('make-out-pdf', async (_e, { jpg, w, h, title }) => {
+  const doc = await PDFDocument.create();
+  const img = await doc.embedJpg(jpg);
+  const pw = (w * 72) / 300, ph = (h * 72) / 300;
+  const page = doc.addPage([pw, ph]);
+  page.drawImage(img, { x: 0, y: 0, width: pw, height: ph });
+  doc.setTitle(title);
+  doc.setCreator('Resolutionary');
+  return await doc.save();
+});
+
 // --- Download: nothing is saved until the user clicks a download button ---
 // files = [{ fileName, bytes }]. Saves to Downloads, then opens the folder.
 ipcMain.handle('download', async (_e, files) => {
@@ -139,44 +207,39 @@ function lastSaveDir() {
   return d && fs.existsSync(d) ? d : app.getPath('pictures');
 }
 
-// Step 1: ask where to save. names = base file names (no extension).
-ipcMain.handle('save-choose', async (_e, names) => {
+// Step 1: ask where to save. names = base file names, kinds = ['png','jpg','pdf'].
+// One image in one format -> normal Save box. Anything more -> choose a folder.
+const KIND_FILTER = {
+  png: { name: 'PNG image', extensions: ['png'] },
+  jpg: { name: 'JPG image', extensions: ['jpg'] },
+  pdf: { name: 'PDF document', extensions: ['pdf'] },
+};
+ipcMain.handle('save-choose', async (_e, { names, kinds }) => {
   const startDir = lastSaveDir();
-  if (names.length === 1) {
+  if (names.length === 1 && kinds.length === 1) {
+    const kind = kinds[0];
     const r = await dialog.showSaveDialog(win, {
       title: 'Save image',
-      defaultPath: path.join(startDir, names[0] + '.png'),
-      filters: [
-        { name: 'PNG image (best quality)', extensions: ['png'] },
-        { name: 'JPG image (smaller file)', extensions: ['jpg', 'jpeg'] },
-      ],
+      defaultPath: path.join(startDir, `${names[0]}.${kind}`),
+      filters: [KIND_FILTER[kind]],
     });
     if (r.canceled || !r.filePath) return null;
     let filePath = r.filePath;
-    let ext = path.extname(filePath).toLowerCase();
-    if (!['.png', '.jpg', '.jpeg'].includes(ext)) { filePath += '.png'; ext = '.png'; }
+    if (path.extname(filePath).toLowerCase() !== '.' + kind) filePath += '.' + kind;
     writeSettings({ lastSaveDir: path.dirname(filePath) });
-    return { files: [filePath], kind: ext === '.png' ? 'png' : 'jpg' };
+    return [{ i: 0, kind, filePath }];
   }
-  const pick = await dialog.showMessageBox(win, {
-    type: 'question',
-    title: 'Save images',
-    message: `Save ${names.length} images as:`,
-    buttons: ['PNG (best quality)', 'JPG (smaller files)', 'Cancel'],
-    cancelId: 2,
-    defaultId: 0,
-  });
-  if (pick.response === 2) return null;
-  const kind = pick.response === 0 ? 'png' : 'jpg';
   const r = await dialog.showOpenDialog(win, {
-    title: 'Choose a folder to save the images in',
+    title: 'Choose a folder to save in',
     defaultPath: startDir,
     properties: ['openDirectory', 'createDirectory'],
   });
   if (r.canceled || !r.filePaths.length) return null;
   const dir = r.filePaths[0];
   writeSettings({ lastSaveDir: dir });
-  return { files: names.map((n) => uniquePath(dir, n, '.' + kind)), kind };
+  const out = [];
+  names.forEach((n, i) => kinds.forEach((kind) => out.push({ i, kind, filePath: uniquePath(dir, n, '.' + kind) })));
+  return out;
 });
 
 // Step 2: write the bytes to the chosen paths.

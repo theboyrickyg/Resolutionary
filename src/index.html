@@ -2,108 +2,225 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self' blob:">
 <title>Resolutionary</title>
 <style>
-  :root { --bg:#0f1724; --panel:#172234; --line:#26354d; --text:#e7eef8; --muted:#8fa3bf; --accent:#3b9eff; --ok:#3ccf8e; --err:#ff6b6b; }
+  @font-face { font-family: 'Orbitron'; src: url('fonts/orbitron-latin-700-normal.woff2') format('woff2'); font-weight: 700; }
+  :root {
+    --bg:#070d1a; --panel:#0c1628; --panel2:#0f1c33; --line:#1d3352; --text:#e6f1ff; --muted:#8aa3c4;
+    --cyan:#3ee6ff; --green:#3dffa8; --pink:#ff3d9a; --purple:#8a5cff; --blue:#2f7bff; --err:#ff5d7a;
+  }
   * { box-sizing: border-box; }
   html, body { height:100%; }
-  body { margin:0; font-family: "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--text); display:flex; flex-direction:column; overflow:hidden; }
-  header { padding:16px 26px 4px; display:flex; align-items:center; gap:14px; }
-  header img { width:44px; height:44px; }
-  h1 { margin:0; font-size:21px; font-weight:600; letter-spacing:.2px; }
-  header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
-  main { flex:1; display:grid; grid-template-columns: 1fr 300px; gap:18px; padding:14px 26px 22px; min-height:0; }
-  .drop { border:2px dashed var(--line); border-radius:14px; background:var(--panel); display:flex; align-items:center; justify-content:center; text-align:center; cursor:pointer; position:relative; overflow:hidden; transition:border-color .15s, background .15s; min-height:0; }
-  .drop:hover, .drop.over { border-color:var(--accent); background:#1a2840; }
-  .drop .hint { color:var(--muted); font-size:14px; padding:20px; }
-  .drop .hint strong { display:block; color:var(--text); font-size:17px; margin:10px 0 4px; }
-  .drop .single { max-width:100%; max-height:100%; object-fit:contain; display:block; padding:14px; }
-  .grid { position:absolute; inset:0; overflow-y:auto; padding:14px; display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:12px; align-content:start; }
-  .thumb { position:relative; background:#0f1a2a; border:1px solid var(--line); border-radius:10px; aspect-ratio:1; display:flex; align-items:center; justify-content:center; overflow:hidden; }
-  .thumb img { max-width:100%; max-height:100%; object-fit:contain; padding:8px; }
-  .thumb.done::after { content:"✓"; position:absolute; top:6px; right:6px; width:22px; height:22px; border-radius:50%; background:var(--ok); color:#06210f; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; }
-  .thumb.fail { border-color:var(--err); }
-  .thumb.fail::after { content:"✕"; position:absolute; top:6px; right:6px; width:22px; height:22px; border-radius:50%; background:var(--err); color:#fff; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; }
-  .side { display:flex; flex-direction:column; gap:14px; overflow-y:auto; min-height:0; padding-right:2px; }
-  .left { display:flex; flex-direction:column; gap:10px; min-height:0; }
-  .left .drop { flex:1; }
-  .btn.clear { display:none; margin:0; background:transparent; color:var(--text); border:1px solid var(--line); font-size:14px; font-weight:500; padding:9px; }
-  .btn.clear.show { display:block; }
-  .btn.clear:hover { border-color:var(--err); color:var(--err); filter:none; }
-  .tools { display:none; gap:8px; margin-top:12px; }
+  body {
+    margin:0; font-family:"Segoe UI", system-ui, sans-serif; color:var(--text); overflow:hidden;
+    display:flex; flex-direction:column;
+    background:
+      radial-gradient(ellipse at 20% 0%, rgba(62,230,255,.08), transparent 55%),
+      radial-gradient(ellipse at 100% 100%, rgba(255,61,154,.06), transparent 50%),
+      var(--bg);
+  }
+  button { font-family:inherit; }
+  ::-webkit-scrollbar { width:10px; } ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:rgba(62,230,255,.25); border-radius:5px; border:2px solid transparent; background-clip:padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color:rgba(62,230,255,.45); }
+
+  /* ---------- header ---------- */
+  header { padding:16px 28px 6px; display:flex; align-items:center; gap:14px; }
+  .logo { width:56px; height:56px; border-radius:12px; padding:4px; background:#0c1628; border:1px solid rgba(62,230,255,.55); box-shadow:0 0 14px rgba(62,230,255,.35), inset 0 0 10px rgba(62,230,255,.15); }
+  .logo img { width:100%; height:100%; display:block; border-radius:9px; }
+  .titlerow { display:flex; align-items:center; gap:14px; }
+  h1 { margin:0; font-family:'Orbitron', "Segoe UI", sans-serif; font-weight:700; font-size:25px; letter-spacing:1px;
+       background:linear-gradient(90deg, var(--cyan), var(--green)); -webkit-background-clip:text; background-clip:text; color:transparent;
+       filter:drop-shadow(0 0 8px rgba(62,230,255,.45)); }
+  .slash { width:220px; height:10px; position:relative; }
+  .slash::before { content:""; position:absolute; left:0; top:4px; width:100%; height:2px; background:linear-gradient(90deg, var(--pink), rgba(255,61,154,0)); box-shadow:0 0 8px var(--pink); }
+  .slash::after { content:""; position:absolute; left:0; top:0; width:70px; height:8px; background:repeating-linear-gradient(-60deg, var(--pink) 0 3px, transparent 3px 7px); opacity:.85; }
+  header p { margin:4px 0 0; color:#b9cbe4; font-size:13px; }
+
+  /* ---------- layout ---------- */
+  main { flex:1; display:grid; grid-template-columns: 1fr 350px; gap:22px; padding:10px 28px 22px; min-height:0; }
+
+  /* ---------- upload board (HUD frame) ---------- */
+  .board { position:relative; min-height:0; cursor:pointer; }
+  .board svg.frame { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:2; }
+  .screen { position:absolute; inset:26px 30px; overflow:hidden; z-index:1;
+    background:
+      linear-gradient(rgba(62,230,255,.06) 1px, transparent 1px) 0 0/48px 48px,
+      linear-gradient(90deg, rgba(62,230,255,.06) 1px, transparent 1px) 0 0/48px 48px,
+      radial-gradient(ellipse at center, rgba(25,60,95,.55), rgba(8,16,30,.9) 70%);
+  }
+  .board.over .screen { box-shadow: inset 0 0 40px rgba(62,230,255,.35); }
+  .hint { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:var(--muted); font-size:14px; gap:6px; }
+  .hint .up { width:74px; height:74px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:1px solid rgba(62,230,255,.6); box-shadow:0 0 18px rgba(62,230,255,.35), inset 0 0 14px rgba(62,230,255,.2); margin-bottom:8px; }
+  .hint[hidden] { display:none; }
+  .hint strong { color:var(--text); font-size:18px; font-family:'Orbitron', sans-serif; letter-spacing:1px; }
+
+  /* single preview with targeting frame */
+  .stage { position:absolute; inset:9% 11%; display:flex; align-items:center; justify-content:center; }
+  .stage .tframe { position:absolute; inset:0; pointer-events:none; }
+  .stage .tframe i { position:absolute; width:22px; height:22px; }
+  .stage .tframe i::before, .stage .tframe i::after { content:""; position:absolute; background:var(--pink); box-shadow:0 0 6px var(--pink); }
+  .stage .tframe i::before { left:10px; top:0; width:2px; height:22px; }
+  .stage .tframe i::after { top:10px; left:0; width:22px; height:2px; }
+  .stage .tframe .a { left:-11px; top:-11px; } .stage .tframe .b { right:-11px; top:-11px; }
+  .stage .tframe .c { left:-11px; bottom:-11px; } .stage .tframe .d { right:-11px; bottom:-11px; }
+  .stage .edge { position:absolute; inset:0; border:1px solid rgba(62,230,255,.22); }
+  .ruler { position:absolute; pointer-events:none; opacity:.7; }
+  .ruler.t, .ruler.b { left:30%; right:30%; height:10px; background:repeating-linear-gradient(90deg, rgba(160,200,230,.55) 0 1px, transparent 1px 9px); }
+  .ruler.t { top:-22px; } .ruler.b { bottom:-22px; }
+  .ruler.l, .ruler.r { top:30%; bottom:30%; width:10px; background:repeating-linear-gradient(0deg, rgba(160,200,230,.55) 0 1px, transparent 1px 9px); }
+  .ruler.l { left:-24px; } .ruler.r { right:-24px; }
+  .ruler.t::after, .ruler.b::after, .ruler.l::after, .ruler.r::after { content:""; position:absolute; background:var(--green); box-shadow:0 0 6px var(--green); }
+  .ruler.t::after, .ruler.b::after { left:50%; width:2px; height:14px; top:-2px; }
+  .ruler.l::after, .ruler.r::after { top:50%; height:2px; width:14px; left:-2px; }
+  .cross { position:absolute; left:50%; top:50%; width:26px; height:26px; transform:translate(-50%,-50%); pointer-events:none; opacity:.55; }
+  .cross::before, .cross::after { content:""; position:absolute; background:var(--cyan); }
+  .cross::before { left:12px; top:0; width:2px; height:26px; } .cross::after { top:12px; left:0; height:2px; width:26px; }
+  .stage img { position:relative; max-width:88%; max-height:88%; object-fit:contain; filter:drop-shadow(0 0 22px rgba(62,230,255,.25)); }
+  .tag { position:absolute; font-size:10px; letter-spacing:1px; color:#b9cbe4; text-transform:uppercase; text-align:right; line-height:1.4; pointer-events:none; }
+  .tag.tr { right:10px; top:8px; } .tag.br { right:10px; bottom:8px; }
+  .tag.ok { color:var(--green); text-shadow:0 0 6px rgba(61,255,168,.6); }
+  .tag .bars { display:inline-block; width:22px; height:12px; margin-left:6px; vertical-align:-2px; background:linear-gradient(90deg, var(--cyan) 0 3px, transparent 3px 6px, var(--cyan) 6px 9px, transparent 9px 12px, var(--cyan) 12px 15px, transparent 15px 18px, var(--cyan) 18px 21px, transparent 21px); -webkit-mask:linear-gradient(0deg, #000 0 100%) ; clip-path:polygon(0 70%, 14% 70%, 14% 45%, 28% 45%, 28% 55%, 42% 55%, 42% 25%, 56% 25%, 56% 40%, 70% 40%, 70% 0, 84% 0, 84% 100%, 0 100%); opacity:.8; }
+
+  /* multi preview grid */
+  .grid { position:absolute; inset:0; overflow-y:auto; padding:56px 18px 18px; display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:14px; align-content:start; }
+  .thumb { position:relative; aspect-ratio:1; display:flex; align-items:center; justify-content:center; background:rgba(8,18,34,.85); border:1px solid rgba(62,230,255,.35); clip-path:polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+  .thumb img { max-width:100%; max-height:100%; object-fit:contain; padding:10px; }
+  .thumb .st { position:absolute; top:6px; right:6px; width:22px; height:22px; border-radius:50%; display:none; align-items:center; justify-content:center; font-size:13px; font-weight:700; }
+  .thumb.done { border-color:rgba(61,255,168,.7); } .thumb.done .st { display:flex; background:var(--green); color:#04261a; }
+  .thumb.fail { border-color:var(--err); } .thumb.fail .st { display:flex; background:var(--err); color:#fff; }
+  .thumb .dims { position:absolute; left:8px; bottom:6px; font-size:9px; letter-spacing:.5px; color:#9fb6d4; }
+
+  /* clear uploads (top-right of the board) */
+  .clear { position:absolute; top:40px; right:46px; z-index:3; display:none; align-items:center; gap:7px; padding:7px 14px; font-size:13px; color:var(--text); cursor:pointer;
+    background:rgba(10,20,38,.92); border:1px solid rgba(255,61,154,.7); border-radius:18px; box-shadow:0 0 10px rgba(255,61,154,.35); }
+  .clear.show { display:flex; }
+  .clear:hover { background:rgba(255,61,154,.15); }
+  .clear b { color:var(--pink); font-size:15px; }
+
+  /* ---------- side panel ---------- */
+  .side { display:flex; flex-direction:column; gap:16px; overflow-y:auto; min-height:0; padding:2px 4px 2px 2px; }
+  .card { background:linear-gradient(180deg, rgba(16,30,54,.9), rgba(10,20,38,.9)); border:1px solid rgba(62,230,255,.25); border-radius:14px; padding:16px 18px;
+          box-shadow:0 0 0 1px rgba(62,230,255,.05), 0 0 22px rgba(62,230,255,.07), inset 0 1px 0 rgba(255,255,255,.04); }
+  .card h2 { margin:0 0 12px; font-size:13px; letter-spacing:2px; text-transform:uppercase; color:#b9cbe4; font-weight:600; }
+  .sel { position:relative; }
+  .sel select { width:100%; appearance:none; padding:11px 40px 11px 14px; border-radius:8px; font-size:15px; color:var(--text); background:#0b1730; border:1px solid var(--cyan); box-shadow:0 0 10px rgba(62,230,255,.35), inset 0 0 8px rgba(62,230,255,.12); cursor:pointer; }
+  .sel::after { content:""; position:absolute; right:16px; top:50%; width:8px; height:8px; border-right:2px solid var(--pink); border-bottom:2px solid var(--pink); transform:translateY(-70%) rotate(45deg); pointer-events:none; }
+  .note { color:var(--muted); font-size:12.5px; margin-top:10px; line-height:1.5; }
+
+  .bar { height:16px; border-radius:9px; background:#0a1426; border:1px solid rgba(62,230,255,.25); overflow:hidden; position:relative; }
+  .bar > div { height:100%; width:0; border-radius:9px; transition:width .25s ease; position:relative;
+    background:repeating-linear-gradient(-45deg, #2ee89a 0 8px, #22c983 8px 16px); box-shadow:0 0 10px rgba(61,255,168,.55); animation:stripes 1s linear infinite; }
+  .bar > div::after { content:""; position:absolute; right:0; top:0; bottom:0; width:22px; border-radius:9px; background:linear-gradient(90deg, rgba(255,61,154,0), var(--pink)); box-shadow:0 0 10px var(--pink); }
+  .bar > div[style*="width: 0"]::after { display:none; }
+  @keyframes stripes { to { background-position: 22.6px 0; } }
+  .err { color:var(--err); font-size:12px; margin-top:8px; display:none; line-height:1.4; }
+
+  .ready { display:none; align-items:center; justify-content:center; gap:10px; font-size:16px; font-weight:600; margin:14px 0 4px; }
+  .ready.show { display:flex; }
+  .ready svg { flex:none; }
+
+  /* chamfered neon buttons */
+  .g { display:none; filter:drop-shadow(0 0 7px var(--glow, rgba(62,230,255,.45))); margin-top:12px; }
+  .g.show { display:block; }
+  .nbtn { position:relative; display:flex; align-items:center; justify-content:center; gap:10px; width:100%; padding:13px; border:none; cursor:pointer;
+    font-size:16px; font-weight:600; color:#fff; letter-spacing:.3px;
+    clip-path:polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); }
+  .nbtn::before { content:""; position:absolute; inset:0; border:2px solid rgba(255,255,255,.25); clip-path:inherit; pointer-events:none; }
+  .nbtn::after { content:""; position:absolute; right:0; top:0; width:38%; height:3px; background:var(--pink); box-shadow:0 0 8px var(--pink); }
+  .nbtn:hover { filter:brightness(1.12); }
+  .nbtn:disabled { filter:grayscale(.6) brightness(.7); cursor:default; }
+  .nbtn.convert { background:linear-gradient(90deg, #1fb8ff, #2ee8b0); color:#03182a; font-family:'Orbitron', sans-serif; font-size:15px; letter-spacing:1px; padding:16px; }
+  .g.convert { --glow: rgba(46,232,176,.55); }
+  .nbtn.download { background:linear-gradient(90deg, #8a5cff, #2f7bff 55%, #22d3ee); }
+  .g.download { --glow: rgba(138,92,255,.55); }
+  .nbtn.save { background:linear-gradient(90deg, #1fd18b, #2ee8a6); color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.35); }
+  .g.save { --glow: rgba(46,232,166,.5); }
+
+  .tools { display:none; gap:10px; margin-top:12px; }
   .tools.show { display:flex; }
-  .tool { flex:1; padding:8px 6px; border-radius:8px; border:1px solid var(--line); background:#0f1a2a; color:var(--text); font-size:13px; font-family:inherit; cursor:pointer; }
-  .tool:hover { border-color:var(--accent); }
-  .tool.on { border-color:var(--accent); background:#18304f; }
-  .tool.apply { background:var(--ok); color:#06210f; border-color:var(--ok); font-weight:600; }
-  .tool.apply:hover { filter:brightness(1.08); }
-  .panel { display:none; margin-top:10px; padding:10px; border:1px solid var(--line); border-radius:9px; background:#121c2c; }
+  .tool { position:relative; flex:1; padding:10px 6px; border-radius:8px; border:1px solid rgba(62,230,255,.6); background:#0b1730; color:var(--text); font-size:14px; cursor:pointer; box-shadow:0 0 8px rgba(62,230,255,.25); }
+  .tool::after { content:""; position:absolute; right:8px; top:-1px; width:22px; height:3px; border-radius:2px; background:var(--pink); box-shadow:0 0 6px var(--pink); }
+  .tool:hover, .tool.on { background:#12274a; box-shadow:0 0 14px rgba(62,230,255,.45); }
+  .tool.apply { background:linear-gradient(90deg, #22c983, #2ee8a6); color:#04261a; border-color:var(--green); font-weight:700; }
+  .tool.apply::after, .tool.plain::after { display:none; }
+
+  .panel { display:none; margin-top:10px; padding:12px; border:1px solid rgba(62,230,255,.25); border-radius:10px; background:rgba(8,18,34,.7); }
   .panel.show { display:block; }
   .panel label { display:block; font-size:12px; color:var(--muted); margin-bottom:6px; }
-  .panel label.chk { display:flex; align-items:center; gap:6px; margin:8px 0 0; cursor:pointer; }
+  .panel label.chk { display:flex; align-items:center; gap:7px; margin:9px 0 0; cursor:pointer; }
   .inrow { display:flex; align-items:center; gap:8px; }
   .inrow span { color:var(--muted); font-size:13px; }
-  .inrow input[type=number] { width:100%; min-width:0; padding:7px 8px; border-radius:7px; border:1px solid var(--line); background:#0f1a2a; color:var(--text); font-size:14px; font-family:inherit; }
-  #applyRow { display:none; margin-top:8px; }
-  #applyRow.show { display:flex; }
-  .info { display:none; text-align:center; color:var(--muted); font-size:12px; margin-top:10px; line-height:1.5; }
+  .inrow input[type=number] { width:100%; min-width:0; padding:8px 9px; border-radius:7px; border:1px solid rgba(62,230,255,.4); background:#081325; color:var(--text); font-size:14px; }
+  .inrow input[type=number]:focus { outline:none; border-color:var(--cyan); box-shadow:0 0 8px rgba(62,230,255,.4); }
+  #applyRow { display:none; margin-top:10px; } #applyRow.show { display:flex; }
+
+  .info { display:none; text-align:center; color:#b9cbe4; font-size:13px; margin-top:12px; line-height:1.6; }
   .info.show { display:block; }
-  .info b { color:var(--text); font-weight:600; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
-  .card h2 { margin:0 0 10px; font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); font-weight:600; }
-  select { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:#0f1a2a; color:var(--text); font-size:14px; }
-  .note { color:var(--muted); font-size:12px; margin-top:8px; line-height:1.4; }
-  .bar { height:14px; border-radius:7px; background:#0f1a2a; border:1px solid var(--line); overflow:hidden; }
-  .bar > div { height:100%; width:0; background:linear-gradient(90deg, #2fbf7a, #3ccf8e); border-radius:7px; transition:width .25s ease; }
-  .err { color:var(--err); font-size:12px; margin-top:8px; display:none; line-height:1.4; }
-  .ready { display:none; text-align:center; font-size:15px; font-weight:600; margin:14px 0 2px; }
-  .ready.show { display:block; }
-  .btn { display:none; width:100%; text-align:center; padding:12px; border-radius:9px; border:none; font-size:15px; font-weight:600; cursor:pointer; margin-top:10px; font-family:inherit; }
-  .btn.show { display:block; }
-  .btn:hover { filter:brightness(1.1); }
-  .btn.gold { background:linear-gradient(180deg, #f3d27a, #c9982f); color:#2a1d00; }
-  .btn.blue { background:#2a7de1; color:#fff; }
-  .btn.save { background:linear-gradient(180deg, #34d6a0, #1d9e8c); color:#03241c; }
+  .info .o { color:var(--cyan); font-weight:600; } .info .n { color:var(--green); font-weight:600; } .info .s { color:var(--pink); }
+
+  /* format tick boxes */
+  .formats { display:none; margin-top:14px; }
+  .formats.show { display:block; }
+  .formats .lbl { font-size:12px; letter-spacing:1.5px; text-transform:uppercase; color:#b9cbe4; margin-bottom:8px; text-align:center; }
+  .ticks { display:flex; gap:10px; }
+  .tick { flex:1; position:relative; cursor:pointer; }
+  .tick input { position:absolute; opacity:0; pointer-events:none; }
+  .tick span { display:flex; align-items:center; justify-content:center; gap:8px; padding:9px 4px; border-radius:8px; border:1px solid rgba(62,230,255,.4); background:#0b1730; font-weight:600; font-size:14px; letter-spacing:.5px; color:#9fb6d4; transition:all .15s; }
+  .tick span::before { content:""; width:16px; height:16px; border-radius:4px; border:2px solid rgba(62,230,255,.6); flex:none; }
+  .tick input:checked + span { color:var(--text); border-color:var(--green); box-shadow:0 0 10px rgba(61,255,168,.4); background:#0e2a2a; }
+  .tick input:checked + span::before { border-color:var(--green); background:var(--green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%2304261a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat; }
 </style>
 </head>
 <body>
 <header>
-  <img src="logo.png" alt="">
+  <div class="logo"><img src="logo.png" alt=""></div>
   <div>
-    <h1>Resolutionary</h1>
+    <div class="titlerow"><h1>Resolutionary</h1><div class="slash"></div></div>
     <p>Image → PDF → 300 DPI image. PDFs go to the Recycle Bin, and nothing is saved until you download or save.</p>
   </div>
 </header>
 <main>
-  <div class="left">
-  <div class="drop" id="drop" title="Click to choose images, or drag them in">
-    <div class="hint" id="hint">
-      <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#3b9eff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-      <strong>Upload images</strong>
-      Click here or drag &amp; drop · one or many<br>JPG, PNG, GIF, BMP, WEBP
+  <div class="board" id="drop" title="Click to choose images, or drag them in">
+    <svg class="frame" id="frame"></svg>
+    <div class="screen">
+      <div class="hint" id="hint">
+        <div class="up"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#3ee6ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
+        <strong>Upload images</strong>
+        Click here or drag &amp; drop · one or many
+      </div>
+      <div id="previewArea"></div>
     </div>
-    <div id="previewArea"></div>
-  </div>
-  <button class="btn clear" id="clearBtn">✕ Clear uploads</button>
+    <button class="clear" id="clearBtn"><b>✕</b> Clear uploads</button>
   </div>
 
   <div class="side">
     <div class="card">
       <h2>PDF page size</h2>
-      <select id="pageMode">
-        <option value="a4">A4 size (no border)</option>
-        <option value="letter">US Letter size (no border)</option>
-        <option value="original">Original size (keep image pixels)</option>
-      </select>
+      <div class="sel">
+        <select id="pageMode">
+          <option value="a4">A4 size (no border)</option>
+          <option value="letter">US Letter size (no border)</option>
+          <option value="original">Original size (keep image pixels)</option>
+        </select>
+      </div>
       <div class="note" id="sizeNote"></div>
     </div>
 
     <div class="card">
-      <h2>Progress</h2>
-      <div class="bar"><div id="barFill"></div></div>
+      <h2>Progress &amp; stats</h2>
+      <div class="bar"><div id="barFill" style="width: 0%"></div></div>
       <div class="err" id="err"></div>
-      <div class="ready" id="ready">Your 300 DPI file is ready</div>
+
+      <div class="g convert" id="convertWrap"><button class="nbtn convert" id="convertBtn">Convert to 300 DPI</button></div>
+
+      <div class="ready" id="ready">
+        <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="#3dffa8" stroke-width="2"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#3dffa8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="readyText">Your 300 DPI file is ready</span>
+        <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6" fill="none" stroke="#ff3d9a" stroke-width="1.8"/><circle cx="12" cy="9" r="2.6" fill="none" stroke="#3ee6ff" stroke-width="1.5"/><path d="M8.5 14l-1.5 7 5-2.5 5 2.5-1.5-7" fill="none" stroke="#ff3d9a" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      </div>
+
       <div class="tools" id="tools">
         <button class="tool" id="sizeToggle">Reduce file size</button>
         <button class="tool" id="dimToggle">Reduce dimensions</button>
@@ -118,14 +235,27 @@
         <div class="inrow"><input type="number" id="dimW" min="1" placeholder="Width"><span>×</span><input type="number" id="dimH" min="1" placeholder="Height"></div>
         <label class="chk"><input type="checkbox" id="lockAspect" checked> Keep proportions</label>
       </div>
-      <div class="info" id="info"></div>
-      <div class="inrow two" id="applyRow">
+      <div class="inrow" id="applyRow">
         <button class="tool apply" id="applyBtn">Apply</button>
-        <button class="tool" id="resetBtn">Reset</button>
+        <button class="tool plain" id="resetBtn">Reset</button>
       </div>
-      <button class="btn gold" id="dlPng">⬇ Download PNG</button>
-      <button class="btn blue" id="dlJpg">⬇ Download JPG</button>
-      <button class="btn save" id="saveBtn">💾 Save image</button>
+
+      <div class="info" id="info"></div>
+
+      <div class="formats" id="formats">
+        <div class="lbl">Select download format</div>
+        <div class="ticks">
+          <label class="tick"><input type="checkbox" id="fmtPng" checked><span>.PNG</span></label>
+          <label class="tick"><input type="checkbox" id="fmtJpg"><span>.JPG</span></label>
+          <label class="tick"><input type="checkbox" id="fmtPdf"><span>.PDF</span></label>
+        </div>
+      </div>
+      <div class="g download" id="dlWrap"><button class="nbtn download" id="dlBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span>Download</span></button></div>
+      <div class="g save" id="saveWrap"><button class="nbtn save" id="saveBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3"/><rect x="8" y="13" width="8" height="6"/></svg>
+        <span>Save image</span></button></div>
     </div>
   </div>
 </main>

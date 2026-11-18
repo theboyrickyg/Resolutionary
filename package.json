@@ -1,6 +1,6 @@
 {
   "name": "resolutionary",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Resolutionary - turn any image into a 300 DPI image",
   "main": "main.js",
   "scripts": {
@@ -10,7 +10,11 @@
   "author": "Endurance Arts",
   "license": "ISC",
   "dependencies": {
-    "pdf-lib": "^1.17.1"
+    "ag-psd": "^34.2.1",
+    "heic-decode": "^2.1.0",
+    "pdf-lib": "^1.17.1",
+    "tga-js": "^1.1.1",
+    "utif2": "^4.1.0"
   },
   "devDependencies": {
     "electron": "^33.4.11",
@@ -26,7 +30,18 @@
       "main.js",
       "preload.js",
       "src/**",
-      "build/icon.png"
+      "build/icon.png",
+      "!node_modules/ag-psd/dist-es/**",
+      "!node_modules/ag-psd/dist/bundle.js",
+      "!node_modules/ag-psd/src/**",
+      "!node_modules/ag-psd/**/*.map",
+      "!node_modules/**/*.d.ts",
+      "!node_modules/**/*.map",
+      "!node_modules/ag-psd/.v8-cache/**",
+      "!node_modules/libheif-js/libheif/**",
+      "!node_modules/libheif-js/libheif-wasm/libheif-bundle.mjs",
+      "!node_modules/libheif-js/libheif-wasm/libheif.wasm",
+      "!node_modules/libheif-js/libheif-wasm/libheif.js"
     ],
     "win": {
       "icon": "build/icon.ico",
