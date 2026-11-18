@@ -1,0 +1,48 @@
+{
+  "name": "resolutionary",
+  "version": "2.0.0",
+  "description": "Resolutionary - turn any image into a 300 DPI image",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "author": "Endurance Arts",
+  "license": "ISC",
+  "dependencies": {
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "productName": "Resolutionary",
+  "build": {
+    "appId": "com.endurancearts.imageto300dpi",
+    "productName": "Resolutionary",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "build/icon.png"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Resolutionary"
+    },
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US",
+      "en-GB"
+    ]
+  }
+}
