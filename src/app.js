@@ -285,6 +285,7 @@ function refreshUi() {
     ['sizePanel', 'dimPanel', 'applyRow'].forEach((id) => $(id).classList.remove('show'));
     ['sizeToggle', 'dimToggle'].forEach((id) => $(id).classList.remove('on'));
     showErr('err2', '');
+    $('askBox').classList.remove('show');
   } else {
     $('readyText').textContent = res.length === 1 ? '300 DPI IMAGE READY' : `${res.length} 300 DPI IMAGES READY`;
     updateInfo();
@@ -382,6 +383,25 @@ $('dlBtn').addEventListener('click', async () => {
     showErr('err2', e.message || String(e));
   } finally { busy = false; }
 });
+
+// ================= "IS THIS FILE SIZE OK?" after reducing dimensions =================
+function askAboutSize() {
+  const res = results();
+  const kinds = chosenKinds().length ? chosenKinds() : ['png', 'jpg'];
+  const total = (k) => res.reduce((a, r) => a + r[k === 'pdf' ? 'jpg' : k].length, 0);
+  $('askSize').textContent = kinds.map((k) => `${k.toUpperCase()} ${k === 'pdf' ? '≈ ' : ''}${fmtMB(total(k))}`).join(' · ');
+  $('askBox').classList.add('show');
+}
+const hideAsk = () => $('askBox').classList.remove('show');
+$('askYes').addEventListener('click', hideAsk);
+$('askNo').addEventListener('click', () => {
+  hideAsk();
+  if (!$('sizePanel').classList.contains('show')) togglePanel('sizeToggle', 'sizePanel');
+  $('targetMb').focus();
+});
+['fmtPng', 'fmtJpg', 'fmtPdf'].forEach((id) => $(id).addEventListener('change', () => {
+  if ($('askBox').classList.contains('show')) askAboutSize();
+}));
 
 // ================= REDUCE FILE SIZE / DIMENSIONS =================
 const MB = 1024 * 1024;              // matches how Windows shows MB
@@ -538,6 +558,9 @@ async function applyAdjust() {
   items.forEach(updateItemView);
   updateInfo();
   if (missed) showErr('err2', 'That size is too small to reach — this is the smallest it can go.');
+  // Reduced the dimensions only? Tell them the new file size and ask if it's OK.
+  const dimsUsed = $('dimPanel').classList.contains('show') && (parseInt($('dimW').value, 10) || parseInt($('dimH').value, 10));
+  if (dimsUsed && !target) askAboutSize(); else hideAsk();
   busy = false;
 }
 
@@ -547,6 +570,7 @@ $('resetBtn').addEventListener('click', () => {
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
   for (const r of results()) { r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; }
   showErr('err2', '');
+  hideAsk();
   items.forEach(updateItemView);
   updateInfo();
 });

@@ -208,6 +208,11 @@
   .lockmsg { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted); margin:-4px 0 12px; }
   .lockmsg svg { flex:none; }
   .nbtn:disabled { filter:grayscale(.85) brightness(.55); }
+  .askbox { display:none; padding:12px; border:1px solid var(--pink); border-radius:10px; background:rgba(255,61,154,.07); box-shadow:0 0 12px rgba(255,61,154,.25); text-align:center; }
+  .askbox.show { display:block; }
+  .askq { font-size:13.5px; color:var(--text); margin-bottom:6px; }
+  .askq b { color:var(--green); }
+  .askbox .inrow { margin-top:8px; }
 </style>
 </head>
 <body>
@@ -266,6 +271,11 @@
         <div class="inrow" id="applyRow">
           <button class="tool apply" id="applyBtn">Apply</button>
           <button class="tool plain" id="resetBtn">Reset</button>
+        </div>
+        <div class="askbox" id="askBox">
+          <div class="askq">New file size: <b id="askSize"></b></div>
+          <div class="askq">Is this file size OK?</div>
+          <div class="inrow"><button class="tool apply" id="askYes">Yes</button><button class="tool plain" id="askNo">No</button></div>
         </div>
         <div class="trow static"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ee6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>Select download format</div>
         <div class="ticks">
