@@ -1,6 +1,6 @@
 {
   "name": "resolutionary",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Resolutionary - turn any image into a 300 DPI image",
   "main": "main.js",
   "scripts": {
