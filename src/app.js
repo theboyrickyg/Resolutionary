@@ -1,6 +1,3 @@
-import * as pdfjsLib from './vendor/pdf.min.mjs';
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', import.meta.url).href;
-
 const DPI = 300;
 const $ = (id) => document.getElementById(id);
 const drop = $('drop'), hint = $('hint'), area = $('previewArea');
@@ -9,16 +6,20 @@ let busy = false;
 let items = [];          // { path, name, url, src:{w,h,size}, result, failed, el }
 const results = () => items.filter((it) => it.result).map((it) => it.result);
 
-const notes = {
-  a4: 'Scaled as large as fits on A4 at 300 DPI (max 2480 × 3508 px). Same shape as your image, no border.',
-  letter: 'Scaled as large as fits on US Letter at 300 DPI (max 2550 × 3300 px). Same shape as your image, no border.',
-  original: 'Keeps exactly the same pixels as your image, tagged as 300 DPI.',
-};
-const updateNote = () => { $('sizeNote').textContent = notes[$('pageMode').value]; };
-$('pageMode').addEventListener('change', () => { updateNote(); refreshUi(); });
-updateNote();
+// Every image is enlarged (or reduced) to the biggest size that fits inside this box at 300 DPI.
+// 2588 x 3508 px = 8.625 x 11.69 in, which is big enough for A4 (2480 x 3508),
+// US Letter (2550 x 3300) and KDP 8.5 x 11 with bleed (2588 x 3375). Wide images use it turned sideways.
+const BOX_SHORT = 2588, BOX_LONG = 3508;
 
-const setProgress = (fraction) => { $('barFill').style.width = `${Math.round(Math.min(1, fraction) * 100)}%`; };
+const setProgress = (fraction, label = 'Converting') => {
+  const pct = Math.round(Math.min(1, fraction) * 100);
+  $('barWrap').classList.remove('hide');
+  $('barFill').style.width = `${pct}%`;
+  $('pct').hidden = false;
+  $('pct').textContent = `${label.toUpperCase()}… ${pct}%`;
+};
+const hideProgress = () => { $('barWrap').classList.add('hide'); $('pct').hidden = true; $('barFill').style.width = '0%'; };
+const showErr = (id, msg) => { $(id).textContent = msg; $(id).style.display = msg ? 'block' : 'none'; };
 
 // ================= HUD FRAME (drawn to fit the board) =================
 function drawFrame() {
@@ -143,43 +144,46 @@ async function loadImage(filePath) {
   return { name, canvas: c, size: bytes.length };
 }
 
-// ================= CONVERT ONE: image -> PDF -> 300 DPI render -> bin the PDF =================
-async function convertOne(it, pageMode, onStep) {
-  let pdfPath = null;
-  try {
-    const { name, canvas: c, size } = await loadImage(it.path);
-    const src = { w: c.width, h: c.height, size };
-    const mime = /\.(jpe?g|jfif|jpe|pjpeg|pjp)$/i.test(name) ? 'image/jpeg' : 'image/png';
-    const imgBytes = await canvasToBytes(c, mime, 0.95);
-    onStep();
-
-    const made = await window.api.makePdf({ srcName: name, imgBytes, mime, widthPx: c.width, heightPx: c.height, pageMode });
-    pdfPath = made.pdfPath;
-    onStep();
-
-    const pdf = await pdfjsLib.getDocument({ data: made.pdfBytes }).promise;
-    const page = await pdf.getPage(1);
-    const viewport = page.getViewport({ scale: DPI / 72 });
-    const out = document.createElement('canvas');
-    out.width = Math.round(viewport.width); out.height = Math.round(viewport.height);
-    const ctx = out.getContext('2d');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    await pdf.destroy();
-    // Kept in memory only - nothing is written to disk until Download or Save image is clicked.
-    const png = setPngDpi(await canvasToBytes(out, 'image/png'), DPI);
-    const jpg = setJpegDpi(await canvasToBytes(out, 'image/jpeg', 0.95), DPI);
-    onStep();
-
-    await window.api.recycle(pdfPath);
-    pdfPath = null;
-    onStep();
-    const w = out.width, h = out.height;
-    out.width = out.height = 0;
-    return { base: name.replace(/\.[^.]+$/, '') + '_300dpi', origPng: png, origJpg: jpg, png, jpg, w, h, ow: w, oh: h, src, pageMode };
-  } finally {
-    if (pdfPath) { try { await window.api.recycle(pdfPath); } catch {} }
+// ================= CONVERT ONE: resize straight to 300 DPI (no PDF step) =================
+// Draw at the new size in halving steps when shrinking a lot, so the result stays sharp.
+function resizeCanvas(src, w, h) {
+  let cur = src;
+  while (cur.width / 2 >= w && cur.height / 2 >= h) {
+    const half = document.createElement('canvas');
+    half.width = Math.round(cur.width / 2); half.height = Math.round(cur.height / 2);
+    const hc = half.getContext('2d');
+    hc.imageSmoothingEnabled = true; hc.imageSmoothingQuality = 'high';
+    hc.drawImage(cur, 0, 0, half.width, half.height);
+    if (cur !== src) cur.width = cur.height = 0;
+    cur = half;
   }
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); // see-through areas become white, as on paper
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cur, 0, 0, w, h);
+  if (cur !== src) cur.width = cur.height = 0;
+  return out;
+}
+
+async function convertOne(it, onStep) {
+  const { name, canvas: c, size } = await loadImage(it.path);
+  const src = { w: c.width, h: c.height, size };
+  onStep();
+  const [bw, bh] = c.width > c.height ? [BOX_LONG, BOX_SHORT] : [BOX_SHORT, BOX_LONG];
+  const s = Math.min(bw / c.width, bh / c.height);
+  const w = Math.max(1, Math.floor(c.width * s)), h = Math.max(1, Math.floor(c.height * s));
+  const out = resizeCanvas(c, w, h);
+  c.width = c.height = 0;
+  onStep();
+  // Kept in memory only - nothing is written to disk until Download image is clicked.
+  const png = setPngDpi(await canvasToBytes(out, 'image/png'), DPI);
+  onStep();
+  const jpg = setJpegDpi(await canvasToBytes(out, 'image/jpeg', 0.95), DPI);
+  onStep();
+  out.width = out.height = 0;
+  return { base: name.replace(/\.[^.]+$/, '') + '_300dpi', origPng: png, origJpg: jpg, png, jpg, w, h, ow: w, oh: h, src };
 }
 
 // ================= BOARD (uploads) =================
@@ -189,8 +193,8 @@ async function addFiles(paths) {
   const fresh = paths.filter((p) => p && !known.has(p));
   if (!fresh.length) return;
   for (const p of fresh) items.push({ path: p, name: p.split(/[\\/]/).pop(), url: null, src: null, result: null, failed: null });
-  setProgress(0);
-  $('err').style.display = 'none';
+  hideProgress();
+  showErr('err', '');
   renderBoard();
   refreshUi();
   // Load previews (and original size info) without converting anything.
@@ -256,26 +260,37 @@ function updateItemView(it) {
   }
 }
 
-// What still needs converting: never converted, or converted with a different page size.
-const pending = () => items.filter((it) => !it.failed && (!it.result || it.result.pageMode !== $('pageMode').value));
+// What still needs converting.
+const pending = () => items.filter((it) => !it.failed && !it.result);
 
 function refreshUi() {
   const res = results();
   const bad = items.filter((it) => it.failed);
-  if (bad.length && !busy) { $('err').textContent = bad.map((it) => it.failed).join(' · '); $('err').style.display = 'block'; }
+  if (bad.length && !busy) showErr('err', bad.map((it) => it.failed).join(' · '));
   const needs = pending().length > 0;
-  $('convertWrap').classList.toggle('show', needs);
-  $('convertBtn').textContent = items.length > 1 ? `Convert ${pending().length} to 300 DPI` : 'Convert to 300 DPI';
   const done = res.length > 0 && !needs;
-  ['ready', 'tools', 'info', 'formats', 'dlWrap', 'saveWrap'].forEach((id) => $(id).classList.toggle('show', done));
+  // Step 1 is greyed out until there is something to convert; Step 2 until it's converted.
+  const convLocked = !items.length || (!needs && !done);
+  $('convCard').classList.toggle('locked', convLocked);
+  $('convLock').hidden = !convLocked;
+  $('toolsCard').classList.toggle('locked', !done);
+  $('toolsLock').hidden = done;
+  $('convertBtn').disabled = busy || !needs;
+  $('convertBtn').textContent = needs
+    ? (items.length > 1 ? `Convert ${pending().length} to 300 DPI` : 'Convert to 300 DPI')
+    : done ? '✓ Converted' : 'Convert to 300 DPI';
+  $('ready').classList.toggle('show', done && !busy);
+  $('info').classList.toggle('show', done);
   if (!done) {
     ['sizePanel', 'dimPanel', 'applyRow'].forEach((id) => $(id).classList.remove('show'));
     ['sizeToggle', 'dimToggle'].forEach((id) => $(id).classList.remove('on'));
+    showErr('err2', '');
   } else {
-    $('readyText').textContent = res.length === 1 ? 'Your 300 DPI file is ready' : `Your ${res.length} 300 DPI files are ready`;
+    $('readyText').textContent = res.length === 1 ? '300 DPI IMAGE READY' : `${res.length} 300 DPI IMAGES READY`;
     updateInfo();
   }
 }
+refreshUi();
 
 async function convertAll() {
   if (busy) return;
@@ -283,9 +298,10 @@ async function convertAll() {
   if (!todo.length) return;
   busy = true;
   $('convertBtn').disabled = true;
-  $('err').style.display = 'none'; $('err').textContent = '';
+  $('convertBtn').textContent = 'Converting…';
+  $('ready').classList.remove('show');
+  showErr('err', '');
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
-  const pageMode = $('pageMode').value;
   const total = todo.length * 4;
   let done = 0;
   const errors = [];
@@ -293,7 +309,7 @@ async function convertAll() {
   for (const it of todo) {
     const start = done;
     try {
-      it.result = await convertOne(it, pageMode, () => setProgress(++done / total));
+      it.result = await convertOne(it, () => setProgress(++done / total));
     } catch (e) {
       it.failed = e.message || String(e);
       errors.push(it.failed);
@@ -302,8 +318,9 @@ async function convertAll() {
     updateItemView(it);
   }
   setProgress(1);
-  if (errors.length) { $('err').textContent = errors.join(' · '); $('err').style.display = 'block'; }
-  $('convertBtn').disabled = false;
+  await new Promise((r) => setTimeout(r, 450)); // let the bar visibly finish, then it disappears
+  hideProgress();
+  if (errors.length) showErr('err', errors.join(' · '));
   busy = false;
   refreshUi();
 }
@@ -328,14 +345,15 @@ $('clearBtn').addEventListener('click', (e) => {
   if (busy) return;
   items.forEach((it) => it.url && URL.revokeObjectURL(it.url));
   items = [];
-  setProgress(0);
-  $('err').style.display = 'none'; $('err').textContent = '';
+  hideProgress();
+  showErr('err', ''); showErr('err2', '');
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
   renderBoard();
   refreshUi();
 });
 
-// ================= DOWNLOAD / SAVE in the ticked formats =================
+// ================= DOWNLOAD IMAGE in the ticked formats =================
+// Opens a Save box in the last folder used (Downloads the first time), then shows the file.
 const chosenKinds = () => ['png', 'jpg', 'pdf'].filter((k) => $('fmt' + k[0].toUpperCase() + k.slice(1)).checked);
 async function bytesFor(r, kind) {
   if (kind === 'pdf') return await window.api.makeOutPdf({ jpg: r.jpg, w: r.w, h: r.h, title: r.base });
@@ -346,36 +364,22 @@ function flash(btn, text) {
   span.textContent = text;
   setTimeout(() => { span.textContent = label; }, 2000);
 }
-function needKind() {
-  const kinds = chosenKinds();
-  if (!kinds.length) { $('err').textContent = 'Tick at least one format: .PNG, .JPG or .PDF'; $('err').style.display = 'block'; }
-  else $('err').style.display = 'none';
-  return kinds;
-}
 
 $('dlBtn').addEventListener('click', async () => {
-  const res = results(), kinds = needKind();
-  if (busy || !res.length || !kinds.length) return;
-  busy = true;
-  try {
-    const files = [];
-    for (const r of res) for (const k of kinds) files.push({ fileName: `${r.base}.${k}`, bytes: await bytesFor(r, k) });
-    await window.api.download(files);
-    flash($('dlBtn'), files.length === 1 ? '✓ Downloaded' : `✓ ${files.length} files downloaded`);
-  } finally { busy = false; }
-});
-
-$('saveBtn').addEventListener('click', async () => {
-  const res = results(), kinds = needKind();
-  if (busy || !res.length || !kinds.length) return;
+  const res = results(), kinds = chosenKinds();
+  if (!kinds.length) { showErr('err2', 'Tick at least one format: .PNG, .JPG or .PDF'); return; }
+  showErr('err2', '');
+  if (busy || !res.length) return;
   busy = true;
   try {
     const plan = await window.api.saveChoose({ names: res.map((r) => r.base), kinds });
     if (!plan) return;
-    const items2 = [];
-    for (const p of plan) items2.push({ filePath: p.filePath, bytes: await bytesFor(res[p.i], p.kind) });
-    await window.api.saveWrite(items2);
-    flash($('saveBtn'), items2.length === 1 ? '✓ Saved' : `✓ ${items2.length} files saved`);
+    const files = [];
+    for (const p of plan) files.push({ filePath: p.filePath, bytes: await bytesFor(res[p.i], p.kind) });
+    await window.api.saveWrite(files);
+    flash($('dlBtn'), files.length === 1 ? '✓ Downloaded' : `✓ ${files.length} files downloaded`);
+  } catch (e) {
+    showErr('err2', e.message || String(e));
   } finally { busy = false; }
 });
 
@@ -403,6 +407,7 @@ function updateInfo() {
 }
 
 function togglePanel(btn, panel) {
+  if (busy) return;
   $(btn).classList.toggle('on');
   $(panel).classList.toggle('show');
   const anyOpen = $('sizePanel').classList.contains('show') || $('dimPanel').classList.contains('show');
@@ -501,8 +506,9 @@ async function applyAdjust() {
   const sizeOn = $('sizePanel').classList.contains('show');
   const mb = parseFloat($('targetMb').value);
   const target = sizeOn && mb > 0 ? Math.floor(mb * MB) : 0;
-  $('err').style.display = 'none';
-  setProgress(0);
+  showErr('err2', '');
+  $('ready').classList.remove('show');
+  setProgress(0, 'Applying');
   let missed = 0;
   try {
     for (let i = 0; i < res.length; i++) {
@@ -521,17 +527,17 @@ async function applyAdjust() {
         r.w = j.w; r.h = j.h;
         if (p.w !== j.w) r.pngDims = [p.w, p.h]; else delete r.pngDims;
       }
-      setProgress((i + 1) / res.length);
+      setProgress((i + 1) / res.length, 'Applying');
     }
   } catch (e) {
-    $('err').textContent = e.message || String(e); $('err').style.display = 'block';
+    showErr('err2', e.message || String(e));
   }
+  await new Promise((r) => setTimeout(r, 350));
+  hideProgress();
+  $('ready').classList.add('show');
   items.forEach(updateItemView);
   updateInfo();
-  if (missed) {
-    $('err').textContent = 'That size is too small to reach — this is the smallest it can go.';
-    $('err').style.display = 'block';
-  }
+  if (missed) showErr('err2', 'That size is too small to reach — this is the smallest it can go.');
   busy = false;
 }
 
@@ -540,7 +546,7 @@ $('resetBtn').addEventListener('click', () => {
   if (busy) return;
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
   for (const r of results()) { r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; }
-  $('err').style.display = 'none';
+  showErr('err2', '');
   items.forEach(updateItemView);
   updateInfo();
 });

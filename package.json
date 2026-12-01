@@ -1,6 +1,6 @@
 {
   "name": "resolutionary",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Resolutionary - turn any image into a 300 DPI image",
   "main": "main.js",
   "scripts": {
@@ -18,8 +18,7 @@
   },
   "devDependencies": {
     "electron": "^33.4.11",
-    "electron-builder": "^26.18.0",
-    "pdfjs-dist": "^4.10.38"
+    "electron-builder": "^26.18.0"
   },
   "productName": "Resolutionary",
   "build": {

@@ -171,6 +171,43 @@
   .tick span::before { content:""; width:16px; height:16px; border-radius:4px; border:2px solid rgba(62,230,255,.6); flex:none; }
   .tick input:checked + span { color:var(--text); border-color:var(--green); box-shadow:0 0 10px rgba(61,255,168,.4); background:#0e2a2a; }
   .tick input:checked + span::before { border-color:var(--green); background:var(--green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%2304261a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat; }
+  /* ---------- NEW right-hand panel ---------- */
+  .side { gap:14px; }
+  .card h2 { display:flex; align-items:center; justify-content:space-between; }
+  .card h2 .step { font-size:11px; letter-spacing:1.5px; color:var(--cyan); opacity:.8; }
+
+  .g { display:block; }
+  .bar { margin-top:14px; }
+  .bar.hide { display:none; }
+  .pct { text-align:right; font-size:11px; letter-spacing:1px; color:var(--muted); margin-top:5px; }
+  .ready { margin:14px 0 2px; }
+  .ready span { font-family:'Orbitron', sans-serif; font-size:15px; letter-spacing:1px; color:var(--green); text-shadow:0 0 8px rgba(61,255,168,.5); }
+  .info { margin-top:8px; }
+  .lockmsg[hidden] { display:none; }
+
+  /* Tools list */
+  .tlist { display:flex; flex-direction:column; gap:8px; }
+  .trow { display:flex; align-items:center; gap:12px; width:100%; padding:11px 12px; border-radius:9px; border:1px solid rgba(62,230,255,.4);
+          background:#0b1730; color:var(--text); font-size:14.5px; text-align:left; cursor:pointer; box-shadow:0 0 8px rgba(62,230,255,.15); }
+  .trow .ic { width:30px; height:30px; flex:none; border-radius:7px; display:flex; align-items:center; justify-content:center;
+              background:rgba(62,230,255,.1); border:1px solid rgba(62,230,255,.35); }
+  .trow .chev { margin-left:auto; width:8px; height:8px; border-right:2px solid var(--pink); border-bottom:2px solid var(--pink); transform:rotate(-45deg); }
+  .trow.on { background:#12274a; border-color:var(--cyan); box-shadow:0 0 14px rgba(62,230,255,.4); }
+  .trow.on .chev { transform:rotate(45deg) translate(-2px,-2px); }
+  .trow.static { cursor:default; border-style:dashed; border-color:rgba(62,230,255,.25); box-shadow:none; background:transparent; }
+  .panel { margin-top:0; }
+  .ticks { margin-top:2px; }
+  #applyRow { margin-top:2px; }
+
+  .dl { margin-top:16px; }
+  .nbtn.download { font-size:17px; padding:15px; }
+
+  /* Locked (greyed out) until an image is uploaded / converted */
+  .locked { position:relative; }
+  .locked > *:not(.lockmsg) { opacity:.28; filter:grayscale(.7); pointer-events:none; }
+  .lockmsg { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted); margin:-4px 0 12px; }
+  .lockmsg svg { flex:none; }
+  .nbtn:disabled { filter:grayscale(.85) brightness(.55); }
 </style>
 </head>
 <body>
@@ -178,7 +215,7 @@
   <div class="logo"><img src="logo.png" alt=""></div>
   <div>
     <div class="titlerow"><h1>Resolutionary</h1><div class="slash"></div></div>
-    <p>Image → PDF → 300 DPI image. PDFs go to the Recycle Bin, and nothing is saved until you download or save.</p>
+    <p>Turn any image into a print-ready 300 DPI image. Nothing is saved until you download.</p>
   </div>
 </header>
 <main>
@@ -196,66 +233,51 @@
   </div>
 
   <div class="side">
-    <div class="card">
-      <h2>PDF page size</h2>
-      <div class="sel">
-        <select id="pageMode">
-          <option value="a4">A4 size (no border)</option>
-          <option value="letter">US Letter size (no border)</option>
-          <option value="original">Original size (keep image pixels)</option>
-        </select>
-      </div>
-      <div class="note" id="sizeNote"></div>
-    </div>
-
-    <div class="card">
-      <h2>Progress &amp; stats</h2>
-      <div class="bar"><div id="barFill" style="width: 0%"></div></div>
-      <div class="err" id="err"></div>
-
+    <div class="card locked" id="convCard">
+      <h2>Convert <span class="step">STEP 1</span></h2>
+      <div class="lockmsg" id="convLock"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8aa3c4" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Upload an image to start</div>
       <div class="g convert" id="convertWrap"><button class="nbtn convert" id="convertBtn">Convert to 300 DPI</button></div>
-
+      <div class="bar hide" id="barWrap"><div id="barFill" style="width: 0%"></div></div>
+      <div class="pct" id="pct" hidden></div>
+      <div class="err" id="err"></div>
       <div class="ready" id="ready">
         <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="#3dffa8" stroke-width="2"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#3dffa8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span id="readyText">Your 300 DPI file is ready</span>
-        <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6" fill="none" stroke="#ff3d9a" stroke-width="1.8"/><circle cx="12" cy="9" r="2.6" fill="none" stroke="#3ee6ff" stroke-width="1.5"/><path d="M8.5 14l-1.5 7 5-2.5 5 2.5-1.5-7" fill="none" stroke="#ff3d9a" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        <span id="readyText">300 DPI IMAGE READY</span>
       </div>
-
-      <div class="tools" id="tools">
-        <button class="tool" id="sizeToggle">Reduce file size</button>
-        <button class="tool" id="dimToggle">Reduce dimensions</button>
-      </div>
-      <div class="panel" id="sizePanel">
-        <label>Target size (MB)</label>
-        <div class="inrow"><input type="number" id="targetMb" min="0.05" step="0.1" placeholder="e.g. 2"><span>MB</span></div>
-        <div class="note">Keeps quality as high as possible. JPG lowers compression first; the image is only made smaller if it still doesn't fit. PNG can only shrink by reducing its pixels.</div>
-      </div>
-      <div class="panel" id="dimPanel">
-        <label>New dimensions (px)</label>
-        <div class="inrow"><input type="number" id="dimW" min="1" placeholder="Width"><span>×</span><input type="number" id="dimH" min="1" placeholder="Height"></div>
-        <label class="chk"><input type="checkbox" id="lockAspect" checked> Keep proportions</label>
-      </div>
-      <div class="inrow" id="applyRow">
-        <button class="tool apply" id="applyBtn">Apply</button>
-        <button class="tool plain" id="resetBtn">Reset</button>
-      </div>
-
       <div class="info" id="info"></div>
+    </div>
 
-      <div class="formats" id="formats">
-        <div class="lbl">Select download format</div>
+    <div class="card locked" id="toolsCard">
+      <h2>Tools <span class="step">STEP 2</span></h2>
+      <div class="lockmsg" id="toolsLock"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8aa3c4" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Unlocks once your image is converted</div>
+      <div class="tlist">
+        <button class="trow" id="sizeToggle"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ee6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg></span>Reduce image file size<i class="chev"></i></button>
+        <div class="panel" id="sizePanel">
+          <label>Target size (MB)</label>
+          <div class="inrow"><input type="number" id="targetMb" min="0.05" step="0.1" placeholder="e.g. 2"><span>MB</span></div>
+          <div class="note">Keeps quality as high as possible. JPG lowers compression first; the image is only made smaller if it still doesn't fit. PNG can only shrink by reducing its pixels.</div>
+        </div>
+        <button class="trow" id="dimToggle"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ee6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></span>Reduce image dimensions<i class="chev"></i></button>
+        <div class="panel" id="dimPanel">
+          <label>New dimensions (px)</label>
+          <div class="inrow"><input type="number" id="dimW" min="1" placeholder="Width"><span>×</span><input type="number" id="dimH" min="1" placeholder="Height"></div>
+          <label class="chk"><input type="checkbox" id="lockAspect" checked> Keep proportions</label>
+        </div>
+        <div class="inrow" id="applyRow">
+          <button class="tool apply" id="applyBtn">Apply</button>
+          <button class="tool plain" id="resetBtn">Reset</button>
+        </div>
+        <div class="trow static"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3ee6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>Select download format</div>
         <div class="ticks">
           <label class="tick"><input type="checkbox" id="fmtPng" checked><span>.PNG</span></label>
           <label class="tick"><input type="checkbox" id="fmtJpg"><span>.JPG</span></label>
           <label class="tick"><input type="checkbox" id="fmtPdf"><span>.PDF</span></label>
         </div>
       </div>
-      <div class="g download" id="dlWrap"><button class="nbtn download" id="dlBtn">
+      <div class="g download dl" id="dlWrap"><button class="nbtn download" id="dlBtn">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
-        <span>Download</span></button></div>
-      <div class="g save" id="saveWrap"><button class="nbtn save" id="saveBtn">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3"/><rect x="8" y="13" width="8" height="6"/></svg>
-        <span>Save image</span></button></div>
+        <span>Download image</span></button></div>
+      <div class="err" id="err2"></div>
     </div>
   </div>
 </main>
