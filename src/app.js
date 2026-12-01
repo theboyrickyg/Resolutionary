@@ -355,7 +355,7 @@ $('clearBtn').addEventListener('click', (e) => {
 
 // ================= DOWNLOAD IMAGE in the ticked formats =================
 // Opens a Save box in the last folder used (Downloads the first time), then shows the file.
-const chosenKinds = () => ['png', 'jpg', 'pdf'].filter((k) => $('fmt' + k[0].toUpperCase() + k.slice(1)).checked);
+const chosenKinds = () => ['jpg', 'png', 'pdf'].filter((k) => $('fmt' + k[0].toUpperCase() + k.slice(1)).checked);
 async function bytesFor(r, kind) {
   if (kind === 'pdf') return await window.api.makeOutPdf({ jpg: r.jpg, w: r.w, h: r.h, title: r.base });
   return r[kind];
@@ -368,7 +368,7 @@ function flash(btn, text) {
 
 $('dlBtn').addEventListener('click', async () => {
   const res = results(), kinds = chosenKinds();
-  if (!kinds.length) { showErr('err2', 'Tick at least one format: .PNG, .JPG or .PDF'); return; }
+  if (!kinds.length) { showErr('err2', 'Tick at least one format: .JPG, .PNG or .PDF'); return; }
   showErr('err2', '');
   if (busy || !res.length) return;
   busy = true;
@@ -399,7 +399,7 @@ $('askNo').addEventListener('click', () => {
   if (!$('sizePanel').classList.contains('show')) togglePanel('sizeToggle', 'sizePanel');
   $('targetMb').focus();
 });
-['fmtPng', 'fmtJpg', 'fmtPdf'].forEach((id) => $(id).addEventListener('change', () => {
+['fmtJpg', 'fmtPng', 'fmtPdf'].forEach((id) => $(id).addEventListener('change', () => {
   if ($('askBox').classList.contains('show')) askAboutSize();
 }));
 
