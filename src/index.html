@@ -149,6 +149,12 @@
   .panel { display:none; margin-top:10px; padding:12px; border:1px solid rgba(62,230,255,.25); border-radius:10px; background:rgba(8,18,34,.7); }
   .panel.show { display:block; }
   .panel label { display:block; font-size:12px; color:var(--muted); margin-bottom:6px; }
+  .modes { display:flex; gap:8px; margin-top:10px; }
+  .mode { flex:1; cursor:pointer; position:relative; }
+  .mode input { position:absolute; opacity:0; pointer-events:none; }
+  .mode span { display:flex; flex-direction:column; gap:2px; height:100%; padding:8px 9px; border-radius:8px; border:1px solid rgba(62,230,255,.35); background:#081325; color:#9fb6d4; font-size:13px; transition:all .15s; }
+  .mode small { font-size:11px; color:var(--muted); line-height:1.3; }
+  .mode input:checked + span { border-color:var(--green); color:var(--text); background:#0e2a2a; box-shadow:0 0 10px rgba(61,255,168,.35); }
   .panel label.chk { display:flex; align-items:center; gap:7px; margin:9px 0 0; cursor:pointer; }
   .inrow { display:flex; align-items:center; gap:8px; }
   .inrow span { color:var(--muted); font-size:13px; }
@@ -257,14 +263,18 @@
     </div>
 
     <div class="card locked" id="toolsCard">
-      <h2>Tools <span class="step">STEP 2</span></h2>
-      <div class="lockmsg" id="toolsLock"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8aa3c4" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Unlocks once your image is converted</div>
+      <h2>Tools <span class="step">ANY TIME</span></h2>
+      <div class="lockmsg" id="toolsLock"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8aa3c4" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Upload an image to start</div>
       <div class="tlist">
         <button class="trow" id="dimToggle"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="1.5" width="15.5" height="14" rx="1.6" stroke="#3ee6ff" stroke-width="1.6"/><circle cx="17.6" cy="5.6" r="1.5" fill="#3dffa8" stroke="none"/><path d="M8.2 13.8l4.3-5 3 3.4 1.8-2 3.6 3.6" stroke="#3dffa8" stroke-width="1.5"/><path d="M7 20.5h15.5M9.2 18.6L7 20.5l2.2 1.9M20.3 18.6l2.2 1.9-2.2 1.9" stroke="#ff3d9a" stroke-width="1.6"/><path d="M2.8 1.5v14M.9 3.7l1.9-2.2 1.9 2.2M.9 13.3l1.9 2.2 1.9-2.2" stroke="#ff3d9a" stroke-width="1.6"/></svg></span>Reduce image dimensions<i class="chev"></i></button>
         <div class="panel" id="dimPanel">
           <label>New dimensions (px)</label>
           <div class="inrow"><input type="number" id="dimW" min="1" placeholder="Width"><span>×</span><input type="number" id="dimH" min="1" placeholder="Height"></div>
-          <label class="chk"><input type="checkbox" id="lockAspect" checked> Keep proportions</label>
+          <div class="modes">
+            <label class="mode"><input type="radio" name="dimMode" id="modeFit" value="fit" checked><span><b>Keep shape</b><small>Shrinks to fit inside this size</small></span></label>
+            <label class="mode"><input type="radio" name="dimMode" id="modeExact" value="exact"><span><b>Exact size</b><small>Trims the edges it doesn't need</small></span></label>
+          </div>
+          <div class="note" id="exactNote" hidden>Shrinks the image as little as possible, then trims the least important edges (such as plain background), so nothing gets squashed. Only works if the image is at least this big.</div>
         </div>
         <button class="trow" id="sizeToggle"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 .8v3.6M9.6 2.6L12 5l2.4-2.4" stroke="#3ee6ff" stroke-width="1.8"/><path d="M2.5 6.4h19M2.5 17.6h19" stroke="#ff3d9a" stroke-width="1.8"/><text x="0" y="0" transform="translate(12 12) scale(1.55 .72)" text-anchor="middle" dominant-baseline="central" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="900" fill="#3dffa8" stroke="none">MB</text><path d="M12 23.2v-3.6M9.6 21.4L12 19l2.4 2.4" stroke="#3ee6ff" stroke-width="1.8"/></svg></span>Reduce image file size<i class="chev"></i></button>
         <div class="panel" id="sizePanel">

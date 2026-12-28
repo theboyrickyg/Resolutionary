@@ -2,7 +2,9 @@ const DPI = 300;
 const $ = (id) => document.getElementById(id);
 const drop = $('drop'), hint = $('hint'), area = $('previewArea');
 let busy = false;
-// Every upload on the board. result is filled in once it has been converted.
+let loading = 0;         // uploads still being opened
+// Every upload on the board. result is its working copy: made from the original as soon as it's
+// uploaded (so the tools work straight away), and replaced by the 300 DPI version if converted.
 let items = [];          // { path, name, url, src:{w,h,size}, result, failed, el }
 const results = () => items.filter((it) => it.result).map((it) => it.result);
 
@@ -144,6 +146,21 @@ async function loadImage(filePath) {
   return { name, canvas: c, size: bytes.length };
 }
 
+// A working copy of one image. converted = it has been through Convert to 300 DPI.
+function makeWork(name, png, jpg, w, h, src, converted) {
+  const stem = name.replace(/\.[^.]+$/, '');
+  return { name, base: stem + (converted ? '_300dpi' : '_edited'), origPng: png, origJpg: jpg, png, jpg, w, h, ow: w, oh: h, src, converted };
+}
+// Put the image on white, like paper (see-through parts would otherwise turn black in a JPG).
+function onWhite(c) {
+  const out = document.createElement('canvas');
+  out.width = c.width; out.height = c.height;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(c, 0, 0);
+  return out;
+}
+
 // ================= CONVERT ONE: resize straight to 300 DPI (no PDF step) =================
 // Draw at the new size in halving steps when shrinking a lot, so the result stays sharp.
 function resizeCanvas(src, w, h) {
@@ -183,7 +200,7 @@ async function convertOne(it, onStep) {
   const jpg = setJpegDpi(await canvasToBytes(out, 'image/jpeg', 0.95), DPI);
   onStep();
   out.width = out.height = 0;
-  return { base: name.replace(/\.[^.]+$/, '') + '_300dpi', origPng: png, origJpg: jpg, png, jpg, w, h, ow: w, oh: h, src };
+  return makeWork(name, png, jpg, w, h, src, true);
 }
 
 // ================= BOARD (uploads) =================
@@ -197,20 +214,28 @@ async function addFiles(paths) {
   showErr('err', '');
   renderBoard();
   refreshUi();
-  // Load previews (and original size info) without converting anything.
-  for (const it of items.filter((x) => fresh.includes(x.path))) {
+  // Open each one and make its working copy, without converting anything.
+  const todo = items.filter((x) => fresh.includes(x.path));
+  loading += todo.length;
+  refreshUi();
+  for (const it of todo) {
     try {
-      const { canvas, size } = await loadImage(it.path);
+      const { name, canvas, size } = await loadImage(it.path);
       it.src = { w: canvas.width, h: canvas.height, size };
-      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
-      it.url = URL.createObjectURL(blob);
+      const flat = onWhite(canvas);
       canvas.width = canvas.height = 0;
+      const png = setPngDpi(await canvasToBytes(flat, 'image/png'), DPI);
+      const jpg = setJpegDpi(await canvasToBytes(flat, 'image/jpeg', 0.95), DPI);
+      it.result = makeWork(name, png, jpg, flat.width, flat.height, it.src, false);
+      flat.width = flat.height = 0;
+      setPreview(it);
     } catch (e) {
       it.failed = e.message || String(e);
     }
+    loading--;
     updateItemView(it);
+    refreshUi();
   }
-  refreshUi();
 }
 
 function renderBoard() {
@@ -242,6 +267,15 @@ function renderBoard() {
   items.forEach(updateItemView);
 }
 
+// Show the current version of the image on the board (so you can see what was trimmed).
+function setPreview(it) {
+  if (!it.result) return;
+  if (it.url) URL.revokeObjectURL(it.url);
+  it.url = URL.createObjectURL(new Blob([it.result.png], { type: 'image/png' }));
+  updateItemView(it);
+}
+const isEdited = (r) => r.png !== r.origPng;
+
 function updateItemView(it) {
   if (!it.el) return;
   const img = it.el.querySelector('img');
@@ -249,39 +283,44 @@ function updateItemView(it) {
   if (it.el.classList.contains('stage')) {
     const tag = it.el.querySelector('.tag.tr');
     if (it.failed) { tag.className = 'tag tr'; tag.textContent = 'Could not open'; }
-    else if (it.result) { tag.className = 'tag tr ok'; tag.innerHTML = `300 DPI ready<br>${it.result.w} × ${it.result.h} px`; }
-    else if (it.src) { tag.className = 'tag tr'; tag.innerHTML = `Uploaded<br>${it.src.w} × ${it.src.h} px`; }
+    else if (it.result) {
+      const r = it.result, label = r.converted ? '300 DPI ready' : isEdited(r) ? 'Edited' : 'Uploaded';
+      tag.className = 'tag tr' + (r.converted || isEdited(r) ? ' ok' : '');
+      tag.innerHTML = `${label}<br>${r.w} × ${r.h} px`;
+    }
   } else {
-    it.el.classList.toggle('done', !!it.result);
+    it.el.classList.toggle('done', !!(it.result && it.result.converted));
     it.el.classList.toggle('fail', !!it.failed);
-    it.el.querySelector('.st').textContent = it.failed ? '✕' : it.result ? '✓' : '';
+    it.el.querySelector('.st').textContent = it.failed ? '✕' : it.result && it.result.converted ? '✓' : '';
     const d = it.failed ? 'Could not open' : it.result ? `${it.result.w} × ${it.result.h}` : it.src ? `${it.src.w} × ${it.src.h}` : '';
     it.el.querySelector('.dims').textContent = d;
   }
 }
 
 // What still needs converting.
-const pending = () => items.filter((it) => !it.failed && !it.result);
+const pending = () => items.filter((it) => !it.failed && it.result && !it.result.converted);
 
 function refreshUi() {
   const res = results();
   const bad = items.filter((it) => it.failed);
   if (bad.length && !busy) showErr('err', bad.map((it) => it.failed).join(' · '));
   const needs = pending().length > 0;
-  const done = res.length > 0 && !needs;
-  // Step 1 is greyed out until there is something to convert; Step 2 until it's converted.
-  const convLocked = !items.length || (!needs && !done);
+  const ready = res.length > 0 && !loading;                 // something to work on
+  const allConverted = ready && !needs;
+  // Convert is greyed out until an image is uploaded. The tools work straight away,
+  // on the original or (once converted) on the 300 DPI version.
+  const convLocked = !items.length || !ready;
   $('convCard').classList.toggle('locked', convLocked);
   $('convLock').hidden = !convLocked;
-  $('toolsCard').classList.toggle('locked', !done);
-  $('toolsLock').hidden = done;
-  $('convertBtn').disabled = busy || !needs;
+  $('toolsCard').classList.toggle('locked', !ready);
+  $('toolsLock').hidden = ready;
+  $('convertBtn').disabled = busy || !needs || !!loading;
   $('convertBtn').textContent = needs
-    ? (items.length > 1 ? `Convert ${pending().length} to 300 DPI` : 'Convert to 300 DPI')
-    : done ? '✓ Converted' : 'Convert to 300 DPI';
-  $('ready').classList.toggle('show', done && !busy);
-  $('info').classList.toggle('show', done);
-  if (!done) {
+    ? (res.length > 1 ? `Convert ${pending().length} to 300 DPI` : 'Convert to 300 DPI')
+    : allConverted ? '✓ Converted' : 'Convert to 300 DPI';
+  $('ready').classList.toggle('show', allConverted && !busy);
+  $('info').classList.toggle('show', ready);
+  if (!ready) {
     ['sizePanel', 'dimPanel', 'applyRow'].forEach((id) => $(id).classList.remove('show'));
     ['sizeToggle', 'dimToggle'].forEach((id) => $(id).classList.remove('on'));
     showErr('err2', '');
@@ -303,6 +342,7 @@ async function convertAll() {
   $('ready').classList.remove('show');
   showErr('err', '');
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
+  hideAsk();
   const total = todo.length * 4;
   let done = 0;
   const errors = [];
@@ -311,6 +351,7 @@ async function convertAll() {
     const start = done;
     try {
       it.result = await convertOne(it, () => setProgress(++done / total));
+      setPreview(it);
     } catch (e) {
       it.failed = e.message || String(e);
       errors.push(it.failed);
@@ -343,7 +384,7 @@ document.addEventListener('drop', (e) => e.preventDefault());
 // ================= CLEAR UPLOADS =================
 $('clearBtn').addEventListener('click', (e) => {
   e.stopPropagation();
-  if (busy) return;
+  if (busy || loading) return;
   items.forEach((it) => it.url && URL.revokeObjectURL(it.url));
   items = [];
   hideProgress();
@@ -412,16 +453,19 @@ function updateInfo() {
   const res = results();
   if (!res.length) { $('info').textContent = ''; return; }
   const sum = (k) => res.reduce((a, r) => a + r[k].length, 0);
+  const nowLabel = (r) => (r.converted ? '300 DPI:' : 'Now:');
   if (res.length === 1) {
     const r = res[0];
     const pngLine = r.pngDims ? `<br><span class="s">PNG ${r.pngDims[0]} × ${r.pngDims[1]} px</span>` : '';
+    const trimLine = r.trim ? `<br><span class="o">Trimmed:</span> ${r.trim}` : '';
     $('info').innerHTML = `<span class="o">Original:</span> ${r.src.w} × ${r.src.h} px · ${fmtMB(r.src.size)}<br>` +
-      `<span class="n">300 DPI:</span> ${r.w} × ${r.h} px${pngLine}<br><span class="s">PNG ${fmtMB(r.png.length)} · JPG ${fmtMB(r.jpg.length)}</span>`;
-    $('dimW').placeholder = `Width (${r.w})`; $('dimH').placeholder = `Height (${r.h})`;
+      `<span class="n">${nowLabel(r)}</span> ${r.w} × ${r.h} px${pngLine}${trimLine}<br><span class="s">PNG ${fmtMB(r.png.length)} · JPG ${fmtMB(r.jpg.length)}</span>`;
+    $('dimW').placeholder = `Width (${r.ow})`; $('dimH').placeholder = `Height (${r.oh})`;
   } else {
     const srcTotal = res.reduce((a, r) => a + r.src.size, 0);
+    const label = res.every((r) => r.converted) ? '300 DPI:' : 'Now:';
     $('info').innerHTML = `<span class="o">Originals:</span> ${res.length} files · ${fmtMB(srcTotal)} in total<br>` +
-      `<span class="n">300 DPI:</span> <span class="s">PNG ${fmtMB(sum('png'))} · JPG ${fmtMB(sum('jpg'))}</span> in total`;
+      `<span class="n">${label}</span> <span class="s">PNG ${fmtMB(sum('png'))} · JPG ${fmtMB(sum('jpg'))}</span> in total`;
     $('dimW').placeholder = 'Width'; $('dimH').placeholder = 'Height';
   }
 }
@@ -436,9 +480,16 @@ function togglePanel(btn, panel) {
 $('sizeToggle').addEventListener('click', () => togglePanel('sizeToggle', 'sizePanel'));
 $('dimToggle').addEventListener('click', () => togglePanel('dimToggle', 'dimPanel'));
 
-// With one image and "Keep proportions" on, typing one side fills in the other.
+const exactMode = () => $('modeExact').checked;
+function onModeChange() {
+  $('exactNote').hidden = !exactMode();
+  if (!exactMode()) autoFill('dimW');
+}
+['modeFit', 'modeExact'].forEach((id) => $(id).addEventListener('change', onModeChange));
+
+// Keep shape, one image: typing one side fills in the other.
 function autoFill(from) {
-  if (!$('lockAspect').checked || results().length !== 1) return;
+  if (exactMode() || results().length !== 1) return;
   const r = results()[0], v = parseInt($(from).value, 10);
   if (!v) return;
   if (from === 'dimW') $('dimH').value = Math.max(1, Math.round((v * r.oh) / r.ow));
@@ -447,22 +498,88 @@ function autoFill(from) {
 $('dimW').addEventListener('input', () => autoFill('dimW'));
 $('dimH').addEventListener('input', () => autoFill('dimH'));
 
-// Work out the target pixel size for one image (never enlarges).
-function targetDims(r) {
+// Work out the new pixel size for one image. Never enlarges.
+// Keep shape: shrink to fit inside W x H. Exact size: exactly W x H, trimming edges (needs a big enough image).
+function planDims(r) {
   const dimOn = $('dimPanel').classList.contains('show');
   const W = dimOn ? parseInt($('dimW').value, 10) || 0 : 0;
   const H = dimOn ? parseInt($('dimH').value, 10) || 0 : 0;
+  if (dimOn && exactMode() && (W || H)) {
+    if (!W || !H) return { error: 'For an exact size, enter both the width and the height.' };
+    if (W > r.ow || H > r.oh) {
+      return { error: `"${r.name}" is only ${r.ow} × ${r.oh} px, so it can't be made ${W} × ${H} px without enlarging it.` };
+    }
+    return { mode: 'exact', w: W, h: H };
+  }
   let w = r.ow, h = r.oh;
   if (W || H) {
-    if ($('lockAspect').checked) {
-      const s = Math.min(W ? W / r.ow : Infinity, H ? H / r.oh : Infinity, 1);
-      w = r.ow * s; h = r.oh * s;
-    } else {
-      w = W ? Math.min(W, r.ow) : r.ow;
-      h = H ? Math.min(H, r.oh) : r.oh;
+    const sc = Math.min(W ? W / r.ow : Infinity, H ? H / r.oh : Infinity, 1);
+    w = r.ow * sc; h = r.oh * sc;
+  }
+  return { mode: 'fit', w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+}
+
+// ---- Exact size: shrink as little as possible, then trim the least important edges ----
+// "Importance" is how much detail there is (edges, texture). Plain background scores low, so it's
+// what gets trimmed. A slight pull towards the centre stops it chasing tiny details at the very edge.
+function bestOffset(profile, win) {
+  const n = profile.length, maxPos = n - win;
+  if (maxPos <= 0) return 0;
+  const pre = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + profile[i];
+  const total = pre[n] || 1, mid = maxPos / 2;
+  let best = mid, bestScore = -Infinity;
+  for (let pos = 0; pos <= maxPos; pos++) {
+    const kept = (pre[pos + win] - pre[pos]) / total;          // share of the detail we keep
+    const score = kept - 0.08 * (Math.abs(pos - mid) / (mid || 1));
+    if (score > bestScore) { bestScore = score; best = pos; }
+  }
+  return best;
+}
+function detailProfiles(canvas) {
+  const k = Math.min(1, 360 / Math.max(canvas.width, canvas.height));
+  const sw = Math.max(1, Math.round(canvas.width * k)), sh = Math.max(1, Math.round(canvas.height * k));
+  const small = document.createElement('canvas');
+  small.width = sw; small.height = sh;
+  const sx = small.getContext('2d', { willReadFrequently: true });
+  sx.imageSmoothingEnabled = true; sx.imageSmoothingQuality = 'high';
+  sx.drawImage(canvas, 0, 0, sw, sh);
+  const d = sx.getImageData(0, 0, sw, sh).data;
+  const lum = new Float32Array(sw * sh);
+  for (let i = 0; i < sw * sh; i++) lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  const cols = new Float64Array(sw), rows = new Float64Array(sh);
+  for (let y = 1; y < sh - 1; y++) {
+    for (let x = 1; x < sw - 1; x++) {
+      const i = y * sw + x;
+      const e = Math.abs(lum[i + 1] - lum[i - 1]) + Math.abs(lum[i + sw] - lum[i - sw]);
+      cols[x] += e; rows[y] += e;
     }
   }
-  return [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))];
+  return { cols, rows, k: sw / canvas.width };
+}
+function smartCrop(srcBmp, W, H) {
+  const s = Math.max(W / srcBmp.width, H / srcBmp.height);
+  const sw = Math.max(W, Math.round(srcBmp.width * s)), sh = Math.max(H, Math.round(srcBmp.height * s));
+  const scaled = (sw === srcBmp.width && sh === srcBmp.height) ? srcBmp : resizeCanvas(srcBmp, sw, sh);
+  const exX = sw - W, exY = sh - H;
+  let ox = 0, oy = 0;
+  if (exX > 0 || exY > 0) {
+    const { cols, rows, k } = detailProfiles(scaled);
+    if (exX > 0) ox = Math.min(exX, Math.max(0, Math.round(bestOffset(cols, Math.max(1, Math.round(W * k))) / k)));
+    if (exY > 0) oy = Math.min(exY, Math.max(0, Math.round(bestOffset(rows, Math.max(1, Math.round(H * k))) / k)));
+  }
+  const out = document.createElement('canvas');
+  out.width = W; out.height = H;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(scaled, ox, oy, W, H, 0, 0, W, H);
+  if (scaled !== srcBmp) scaled.width = scaled.height = 0;
+  const parts = [];
+  if (oy) parts.push(`${oy} px top`);
+  if (exY - oy) parts.push(`${exY - oy} px bottom`);
+  if (ox) parts.push(`${ox} px left`);
+  if (exX - ox) parts.push(`${exX - ox} px right`);
+  return { canvas: out, trim: parts.join(' · ') };
 }
 
 function drawScaled(bmp, w, h) {
@@ -476,7 +593,11 @@ function drawScaled(bmp, w, h) {
 }
 
 // PNG is lossless, so the only way to make it smaller is fewer pixels.
-async function fitPng(bmp, w, h, target) {
+async function fitPng(bmp, w, h, target, lockSize) {
+  if (lockSize) {
+    const bytes = await canvasToBytes(drawScaled(bmp, w, h), 'image/png');
+    return { bytes, w, h, over: !!target && bytes.length > target };
+  }
   let s = 1, best = null;
   for (let i = 0; i < 10; i++) {
     const cw = Math.max(1, Math.round(w * s)), ch = Math.max(1, Math.round(h * s));
@@ -490,11 +611,12 @@ async function fitPng(bmp, w, h, target) {
 }
 
 // JPG: find the highest quality that fits; only shrink the pixels if even MIN_JPG_Q is too big.
-async function fitJpg(bmp, w, h, target) {
+async function fitJpg(bmp, w, h, target, lockSize) {
   let c = drawScaled(bmp, w, h);
   let bytes = await canvasToBytes(c, 'image/jpeg', 0.95);
   if (!target || bytes.length <= target) return { bytes, w, h };
-  let lo = MIN_JPG_Q, hi = 0.95, best = null;
+  // At an exact size the pixels can't change, so allow more compression instead.
+  let lo = lockSize ? 0.3 : MIN_JPG_Q, hi = 0.95, best = null;
   const atLo = await canvasToBytes(c, 'image/jpeg', lo);
   if (atLo.length <= target) {
     best = atLo;
@@ -505,6 +627,7 @@ async function fitJpg(bmp, w, h, target) {
     }
     return { bytes: best, w, h };
   }
+  if (lockSize) return { bytes: atLo, w, h, over: true };
   // Still too big at the lowest quality we allow: reduce pixels at good quality instead.
   let s = 1, size = atLo.length, out = { bytes: atLo, w, h, over: true };
   for (let i = 0; i < 10; i++) {
@@ -521,7 +644,7 @@ async function fitJpg(bmp, w, h, target) {
 
 async function applyAdjust() {
   const res = results();
-  if (busy || !res.length) return;
+  if (busy || loading || !res.length) return;
   busy = true;
   const sizeOn = $('sizePanel').classList.contains('show');
   const mb = parseFloat($('targetMb').value);
@@ -529,24 +652,37 @@ async function applyAdjust() {
   showErr('err2', '');
   $('ready').classList.remove('show');
   setProgress(0, 'Applying');
-  let missed = 0;
+  let missed = 0, missedExact = 0;
+  const problems = [];
   try {
     for (let i = 0; i < res.length; i++) {
       const r = res[i];
-      const [w, h] = targetDims(r);
-      if (!target && w === r.ow && h === r.oh) {
-        r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims;
+      const plan = planDims(r);
+      if (plan.error) { problems.push(plan.error); setProgress((i + 1) / res.length, 'Applying'); continue; }
+      const { w, h } = plan;
+      if (!target && plan.mode === 'fit' && w === r.ow && h === r.oh) {
+        r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; delete r.trim;
       } else {
         const bmp = await createImageBitmap(new Blob([r.origPng]));
-        const p = await fitPng(bmp, w, h, target);
-        const j = await fitJpg(bmp, w, h, target);
+        let src = bmp;
+        delete r.trim;
+        if (plan.mode === 'exact') {
+          const cropped = smartCrop(bmp, w, h);
+          src = cropped.canvas;
+          if (cropped.trim) r.trim = cropped.trim;
+        }
+        const lock = plan.mode === 'exact';
+        const p = await fitPng(src, w, h, target, lock);
+        const j = await fitJpg(src, w, h, target, lock);
         bmp.close();
-        if (p.over || j.over) missed++;
+        if (src !== bmp) src.width = src.height = 0;
+        if (p.over || j.over) { missed++; if (lock) missedExact++; }
         r.png = setPngDpi(p.bytes, DPI);
         r.jpg = setJpegDpi(j.bytes, DPI);
         r.w = j.w; r.h = j.h;
         if (p.w !== j.w) r.pngDims = [p.w, p.h]; else delete r.pngDims;
       }
+      setPreview(items.find((it) => it.result === r));
       setProgress((i + 1) / res.length, 'Applying');
     }
   } catch (e) {
@@ -554,10 +690,12 @@ async function applyAdjust() {
   }
   await new Promise((r) => setTimeout(r, 350));
   hideProgress();
-  $('ready').classList.add('show');
+  $('ready').classList.toggle('show', results().every((r) => r.converted));
   items.forEach(updateItemView);
   updateInfo();
-  if (missed) showErr('err2', 'That size is too small to reach — this is the smallest it can go.');
+  if (problems.length) showErr('err2', problems.join(' · '));
+  else if (missedExact) showErr('err2', "At this exact size it can't get that small. The JPG is compressed as far as it can go; a PNG can only get smaller by losing pixels.");
+  else if (missed) showErr('err2', 'That size is too small to reach — this is the smallest it can go.');
   // Reduced the dimensions only? Tell them the new file size and ask if it's OK.
   const dimsUsed = $('dimPanel').classList.contains('show') && (parseInt($('dimW').value, 10) || parseInt($('dimH').value, 10));
   if (dimsUsed && !target) askAboutSize(); else hideAsk();
@@ -568,7 +706,8 @@ $('applyBtn').addEventListener('click', applyAdjust);
 $('resetBtn').addEventListener('click', () => {
   if (busy) return;
   ['targetMb', 'dimW', 'dimH'].forEach((id) => ($(id).value = ''));
-  for (const r of results()) { r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; }
+  for (const r of results()) { r.png = r.origPng; r.jpg = r.origJpg; r.w = r.ow; r.h = r.oh; delete r.pngDims; delete r.trim; }
+  items.forEach(setPreview);
   showErr('err2', '');
   hideAsk();
   items.forEach(updateItemView);
